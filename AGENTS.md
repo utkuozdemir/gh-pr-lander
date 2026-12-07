@@ -792,6 +792,20 @@ asleep mid-push) report back instead of holding `model.rebasing` forever.
   `uv run --with playwright python script.py` with
   `p.chromium.launch(channel="chrome")`, then click, read classes and
   `navigator.clipboard.readText()`, and collect `pageerror` events.
+- **Looking at the page with real pull requests.** Run the server on
+  localhost with a data directory of its own:
+  `gh-pr-lander serve --listen 127.0.0.1:18080 --data-dir <empty dir> --delete-merged-branches=false`.
+  In a new data directory every switch is off, so nothing is merged or
+  re-run, and the flag keeps the server from deleting the fork branch of a PR
+  that is merged in the meantime. Setting a condition there is safe. Turning
+  automerge on or pressing "Merge now" is not, it acts on the real PR.
+- **The automerge box hides what does not fit.** `.auto` has
+  `overflow: hidden` for its rounded corners, so a row that is too wide is
+  cut off and the page does not scroll sideways. The scroll width of the page
+  says nothing about it. Measure the row: the distance between the label and
+  its buttons must be above the `gap` of the row, and what is above is the
+  room left. Check with each button pressed, since the pressed one is bold
+  and wider.
 - `model.Update` returns `tea.Model`; cast back with `updated.(model)`.
 - The terminal footer wraps to the terminal width (`renderFooter`), and
   `renderItemList` subtracts its line count from the room for PRs. On one line
