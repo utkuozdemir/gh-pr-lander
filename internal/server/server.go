@@ -11,6 +11,7 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -282,7 +283,7 @@ func (s *Server) handleToggle(w http.ResponseWriter, r *http.Request) {
 
 // handleCondition sets one automerge condition of a PR to the value the page
 // names: "approvals" to 1 (the repository's own rule), 2 or 3, "comments" to
-// "any" or "resolved".
+// "any" or "resolved", "delay" to 0, 5, 30 or 60 minutes.
 func (s *Server) handleCondition(w http.ResponseWriter, r *http.Request) {
 	value := r.FormValue("value")
 
@@ -307,9 +308,20 @@ func (s *Server) handleCondition(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case value != "any" && value != "resolved":
 				err = errUnknownCondition
-			case (value == "resolved") != s.state.ResolvedOnly[p.RepoShort()]:
-				work, err = s.state.ToggleResolvedOnly(p)
+			case (value == "any") != s.state.AnyComments[p.RepoShort()]:
+				work, err = s.state.ToggleAnyComments(p)
 			}
+		case "delay":
+			minutes, convErr := strconv.Atoi(value)
+
+			delay := time.Duration(minutes) * time.Minute
+			if convErr != nil || !slices.Contains(engine.DelayChoices, delay) {
+				err = errUnknownCondition
+
+				break
+			}
+
+			work, err = s.state.SetMergeDelay(p, delay)
 		default:
 			err = errUnknownCondition
 		}

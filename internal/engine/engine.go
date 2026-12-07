@@ -26,6 +26,7 @@ import (
 // fake implementation and never reach the network. *github.Client satisfies it.
 type Client interface {
 	FastForwardMerge(ctx context.Context, repo, baseBranch, headSHA string) error
+	RefreshReviews(ctx context.Context, p pr.PR) (pr.PR, error)
 	FailedWorkflowRunsSummary(ctx context.Context, repo, headSHA string) (github.WorkflowSummary, error)
 	RerunFailedJobs(ctx context.Context, repo, headSHA string) error
 	ApproveWorkflowRuns(ctx context.Context, repo, headSHA string) error
@@ -53,10 +54,11 @@ type State struct {
 
 	LastRerun map[string]time.Time // manual rerun cooldown
 	AutoMerge map[string]bool      // enabled flag, persisted in db.yaml
-	// MinApprovals and ResolvedOnly are the automerge conditions, persisted in
-	// db.yaml. See conditions.go.
+	// MinApprovals, AnyComments and Delays are the automerge conditions,
+	// persisted in db.yaml. See conditions.go.
 	MinApprovals map[string]int
-	ResolvedOnly map[string]bool
+	AnyComments  map[string]bool
+	Delays       map[string]time.Duration
 
 	AutoRerun      map[string]bool      // enabled flag, persisted in db.yaml
 	LastAutoRerun  map[string]time.Time // persisted auto-rerun cooldown
@@ -109,7 +111,8 @@ func New(cfg config.Config, client Client) (*State, error) {
 		LastRerun:        make(map[string]time.Time),
 		AutoMerge:        db.AutoMerge,
 		MinApprovals:     db.AutoMergeApprovals,
-		ResolvedOnly:     db.AutoMergeResolved,
+		AnyComments:      db.AutoMergeAnyComments,
+		Delays:           db.AutoMergeDelays,
 		AutoRerun:        db.AutoRerun,
 		LastAutoRerun:    db.AutoRerunLast,
 		AutoRebase:       db.AutoRebase,
@@ -127,13 +130,14 @@ func New(cfg config.Config, client Client) (*State, error) {
 // SaveDB writes the switches to the db file.
 func (s *State) SaveDB() error {
 	return store.Save(s.Config.DataDir, store.DB{
-		AutoMerge:          s.AutoMerge,
-		AutoMergeApprovals: s.MinApprovals,
-		AutoMergeResolved:  s.ResolvedOnly,
-		AutoRerun:          s.AutoRerun,
-		AutoRerunLast:      s.LastAutoRerun,
-		AutoRebase:         s.AutoRebase,
-		Hidden:             s.Hidden,
+		AutoMerge:            s.AutoMerge,
+		AutoMergeApprovals:   s.MinApprovals,
+		AutoMergeAnyComments: s.AnyComments,
+		AutoMergeDelays:      s.Delays,
+		AutoRerun:            s.AutoRerun,
+		AutoRerunLast:        s.LastAutoRerun,
+		AutoRebase:           s.AutoRebase,
+		Hidden:               s.Hidden,
 	})
 }
 

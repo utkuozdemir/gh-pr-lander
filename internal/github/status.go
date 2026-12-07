@@ -2,6 +2,7 @@ package github
 
 import (
 	"strings"
+	"time"
 
 	"github.com/utkuozdemir/gh-pr-lander/internal/pr"
 )
@@ -48,12 +49,7 @@ func prFromNode(node prNode) pr.PR {
 
 	p.UpdatedAt = node.UpdatedAt
 
-	// Each person with write access counts once, by their latest review.
-	for _, review := range node.LatestReviews.Nodes {
-		if strings.EqualFold(review.State, "APPROVED") {
-			p.Approvals++
-		}
-	}
+	p.Approvals, p.LastReviewAt = countReviews(node.LatestReviews)
 
 	p.BaseStatus = computeBaseStatus(node)
 	if p.BaseStatus == pr.BaseSynced && behindBase(node, p.HeadSHA) {
@@ -312,4 +308,20 @@ func isFailedWorkflowConclusion(conclusion string) bool {
 	default:
 		return false
 	}
+}
+
+// countReviews returns how many people approve, and when the newest review was
+// submitted. Each person with write access counts once, by their latest review.
+func countReviews(reviews reviewConn) (approvals int, newest time.Time) {
+	for _, review := range reviews.Nodes {
+		if strings.EqualFold(review.State, "APPROVED") {
+			approvals++
+		}
+
+		if review.SubmittedAt.After(newest) {
+			newest = review.SubmittedAt
+		}
+	}
+
+	return approvals, newest
 }

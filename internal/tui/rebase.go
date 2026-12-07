@@ -77,13 +77,16 @@ func (m model) rebaseQueues() map[string][]pr.PR {
 // rebaseEligible reports whether a PR could merge once it is up to date, so it
 // is worth holding the queue for. Unapproved, failing or conflicting PRs are
 // skipped, since rebasing them only burns CI. A failure autorerun is about to
-// re-run does not count, since it is usually a flake. A PR whose automerge is
-// held back by a condition is skipped too: it would be rebased, run CI and
-// then sit at the head of the queue without merging. A PR whose rebase failed
+// re-run does not count, since it is usually a flake. A PR whose automerge
+// waits for an approval or a resolved comment is skipped too: it would be
+// rebased, run CI and then sit at the head of the queue without merging. A PR
+// that only waits for its delay after a review keeps the queue. It is merged
+// in a few minutes, and the next PR would be rebased now and again after that
+// merge. A PR whose rebase failed
 // stays eligible, so it keeps the queue paused instead of handing it on while
 // the owner is away.
 func (m model) rebaseEligible(p pr.PR) bool {
-	heldBack := m.AutoMerge[p.RepoShort()] && len(m.AutomergeWaitsFor(p)) > 0
+	heldBack := m.AutoMerge[p.RepoShort()] && m.AutomergeWaitsForReviewers(p)
 
 	return !p.IsDraft && !heldBack &&
 		p.BaseStatus != pr.BaseConflict &&

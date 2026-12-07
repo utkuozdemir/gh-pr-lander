@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/utkuozdemir/gh-pr-lander/internal/config"
 	"github.com/utkuozdemir/gh-pr-lander/internal/engine"
@@ -349,6 +350,29 @@ func TestManualRebaseReservesTheClone(t *testing.T) {
 	updated, _ = m.Update(rebaseFinishedMsg{})
 	if got := updated.(model).rebasing; got != "" {
 		t.Fatalf("expected the reservation to clear, got %q", got)
+	}
+}
+
+// A PR that only waits out its delay after a review merges by itself in a few
+// minutes, so it keeps the queue. Handing the queue on would rebase the next
+// PR now, and again once the first one merged.
+func TestAutoRebaseKeepsTheQueueForAPRWaitingOutItsDelay(t *testing.T) {
+	approved := queuePR(1, pr.BaseSynced)
+	approved.LastReviewAt = time.Now().Add(-time.Minute)
+
+	m := queueModel(t,
+		[]pr.PR{approved, queuePR(2, pr.BaseBehind)},
+		map[string]int{"org/repo#1": 1, "org/repo#2": 2},
+	)
+	m.Config.AutoMergeDelay = 5 * time.Minute
+	m.AutoMerge = map[string]bool{"org/repo#1": true}
+
+	if len(m.AutomergeWaitsFor(approved)) == 0 {
+		t.Fatal("expected automerge to wait out the delay")
+	}
+
+	if got := nextKey(m); got != "" {
+		t.Fatalf("expected the queue to wait for the PR that is about to merge, got %q", got)
 	}
 }
 

@@ -17,11 +17,16 @@ import (
 // DB is the in-memory representation of the persisted state.
 type DB struct {
 	AutoMerge map[string]bool
-	// AutoMergeApprovals and AutoMergeResolved are the automerge conditions of
-	// a PR: the number of approvals to wait for (2 or more), and whether to
-	// wait until no review comment is unresolved.
-	AutoMergeApprovals map[string]int
-	AutoMergeResolved  map[string]bool
+	// AutoMergeApprovals and AutoMergeAnyComments are the automerge conditions
+	// of a PR: the number of approvals to wait for (2 or more), and the PRs
+	// whose automerge does not wait for unresolved review comments. Waiting for
+	// them is the default, so only the exceptions are kept.
+	AutoMergeApprovals   map[string]int
+	AutoMergeAnyComments map[string]bool
+	// AutoMergeDelays is the PRs whose automerge was given its own delay
+	// after a review, in place of the one the tool was started with. Zero is
+	// no delay.
+	AutoMergeDelays map[string]time.Duration
 
 	AutoRerun     map[string]bool
 	AutoRerunLast map[string]time.Time
@@ -34,9 +39,10 @@ type DB struct {
 
 // dbData is the on-disk YAML shape.
 type dbData struct {
-	AutoMerge          []string       `yaml:"auto_merge,omitempty"`
-	AutoMergeApprovals map[string]int `yaml:"auto_merge_approvals,omitempty"`
-	AutoMergeResolved  []string       `yaml:"auto_merge_resolved,omitempty"`
+	AutoMerge            []string       `yaml:"auto_merge,omitempty"`
+	AutoMergeApprovals   map[string]int `yaml:"auto_merge_approvals,omitempty"`
+	AutoMergeAnyComments []string       `yaml:"auto_merge_any_comments,omitempty"`
+	AutoMergeDelays      map[string]int `yaml:"auto_merge_delay_minutes,omitempty"`
 
 	AutoRerun     []string             `yaml:"auto_rerun,omitempty"`
 	AutoRerunLast map[string]time.Time `yaml:"auto_rerun_last,omitempty"`
@@ -52,13 +58,14 @@ func Path(dataDir string) string {
 // Load reads the db file. A missing file is not an error and yields empty maps.
 func Load(dataDir string) (DB, error) {
 	db := DB{
-		AutoMerge:          make(map[string]bool),
-		AutoMergeApprovals: make(map[string]int),
-		AutoMergeResolved:  make(map[string]bool),
-		AutoRerun:          make(map[string]bool),
-		AutoRerunLast:      make(map[string]time.Time),
-		AutoRebase:         make(map[string]int),
-		Hidden:             make(map[string]bool),
+		AutoMerge:            make(map[string]bool),
+		AutoMergeApprovals:   make(map[string]int),
+		AutoMergeAnyComments: make(map[string]bool),
+		AutoMergeDelays:      make(map[string]time.Duration),
+		AutoRerun:            make(map[string]bool),
+		AutoRerunLast:        make(map[string]time.Time),
+		AutoRebase:           make(map[string]int),
+		Hidden:               make(map[string]bool),
 	}
 
 	data, err := os.ReadFile(Path(dataDir))
@@ -87,11 +94,15 @@ func Load(dataDir string) (DB, error) {
 		db.Hidden[key] = true
 	}
 
-	for _, key := range d.AutoMergeResolved {
-		db.AutoMergeResolved[key] = true
+	for _, key := range d.AutoMergeAnyComments {
+		db.AutoMergeAnyComments[key] = true
 	}
 
 	maps.Copy(db.AutoMergeApprovals, d.AutoMergeApprovals)
+
+	for key, minutes := range d.AutoMergeDelays {
+		db.AutoMergeDelays[key] = time.Duration(minutes) * time.Minute
+	}
 
 	maps.Copy(db.AutoRerunLast, d.AutoRerunLast)
 	maps.Copy(db.AutoRebase, d.AutoRebase)
@@ -109,14 +120,21 @@ func Save(dataDir string, db DB) error {
 
 	sort.Strings(d.AutoMerge)
 
-	for key := range db.AutoMergeResolved {
-		d.AutoMergeResolved = append(d.AutoMergeResolved, key)
+	for key := range db.AutoMergeAnyComments {
+		d.AutoMergeAnyComments = append(d.AutoMergeAnyComments, key)
 	}
 
-	sort.Strings(d.AutoMergeResolved)
+	sort.Strings(d.AutoMergeAnyComments)
 
 	if len(db.AutoMergeApprovals) > 0 {
 		d.AutoMergeApprovals = db.AutoMergeApprovals
+	}
+
+	if len(db.AutoMergeDelays) > 0 {
+		d.AutoMergeDelays = make(map[string]int, len(db.AutoMergeDelays))
+		for key, delay := range db.AutoMergeDelays {
+			d.AutoMergeDelays[key] = int(delay.Minutes())
+		}
 	}
 
 	for key := range db.AutoRerun {

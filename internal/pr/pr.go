@@ -118,8 +118,10 @@ type PR struct {
 	// waiting for a maintainer to approve them, show up only here.
 	MergeBlocked bool
 	// Approvals is how many people with write access approve the PR, each by
-	// their latest review.
-	Approvals int
+	// their latest review. LastReviewAt is when the newest of those reviews,
+	// an approval or a request for changes, was submitted.
+	Approvals    int
+	LastReviewAt time.Time
 	// ReviewThreads is the number of inline review comment threads, of which
 	// ResolvedReviewThreads are resolved. Notes is how many of the unresolved
 	// ones are notes: threads the user started on their own PR that nobody

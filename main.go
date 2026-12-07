@@ -156,6 +156,7 @@ func parseFlags(args []string, serve bool) (config.Config, serveOptions) {
 		dataDir               string
 		autoMaxRetries        int
 		autoCooldown          time.Duration
+		autoMergeDelay        time.Duration
 		notifications         bool
 		rebaseCountdown       int
 		mergedDisplayDuration time.Duration
@@ -167,6 +168,12 @@ func parseFlags(args []string, serve bool) (config.Config, serveOptions) {
 	fs.StringVar(&dataDir, "data-dir", defaultDataDir, "data directory for the db, and for repo clones and logs")
 	fs.IntVar(&autoMaxRetries, "auto-max-retries", 3, "max autorerun attempts before giving up")
 	fs.DurationVar(&autoCooldown, "auto-cooldown", 5*time.Minute, "cooldown between auto-merge/rerun attempts")
+	fs.DurationVar(
+		&autoMergeDelay,
+		"auto-merge-delay",
+		5*time.Minute,
+		"how long automerge waits after the newest review of a PR, 0 for no wait (a PR can be given its own)",
+	)
 	fs.DurationVar(&mergedDisplayDuration, "merged-display-duration", 1*time.Hour, "how long to show merged PRs")
 	fs.BoolVar(&deleteMergedBranches, "delete-merged-branches", true, "delete branch on fork after PR is merged")
 
@@ -197,6 +204,10 @@ func parseFlags(args []string, serve bool) (config.Config, serveOptions) {
 		autoCooldown = 0
 	}
 
+	if autoMergeDelay < 0 {
+		autoMergeDelay = 0
+	}
+
 	if rebaseCountdown < 0 {
 		rebaseCountdown = 0
 	}
@@ -217,6 +228,7 @@ func parseFlags(args []string, serve bool) (config.Config, serveOptions) {
 		DataDir:               dataDir,
 		AutoMaxRetries:        autoMaxRetries,
 		AutoCooldown:          autoCooldown,
+		AutoMergeDelay:        autoMergeDelay,
 		Notifications:         notifications,
 		RebaseCountdown:       rebaseCountdown,
 		MergedDisplayDuration: mergedDisplayDuration,

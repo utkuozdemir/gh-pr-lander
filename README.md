@@ -21,7 +21,7 @@ A PR that looks approved and green but that GitHub still blocks from merging sho
 - `r` rebases. Drops into a real local `git rebase` so your YubiKey signs the commits. Returns to the TUI after a few seconds on success.
 - `m` fast-forwards the base branch to the PR's head commit. Branch protection still applies, so GitHub refuses a PR that is unapproved, red or behind.
 - Next to the checks, each PR shows how often they were re-run for the current commit (`2 re-runs`, or `re-run 2 of 3` with autorerun on).
-- `a` toggles automerge. Merges automatically when the PR is ready: approved, up to date, and every required check green. A check that is not required may still be running. You can make automerge on a PR wait for more: `2` or `3` asks for that many approvals (`1` goes back to whatever the repository requires), and `c` makes it wait until every review comment is resolved. A comment of your own that nobody replied to is a note for the reviewers. It is shown next to the count (`1/1 resolved · 1 note`) and automerge never waits for it. Set them before turning automerge on, since automerge merges a ready PR at once. These conditions hold back automerge only, `m` still merges whenever GitHub would accept it, and they stay with the PR until it is merged or closed. If GitHub refuses the merge, it tries again only after the PR gets a new head commit. A network or server error is retried after the cooldown.
+- `a` toggles automerge. Merges automatically when the PR is ready: approved, up to date, and every required check green. A check that is not required may still be running. Automerge also waits until every review comment is resolved, and asks GitHub for the reviews and comments once more right before it merges, so a comment written a moment ago still holds it back. `c` tells it that comments do not matter on this PR, and `c` again makes it wait for them again. A comment of your own that nobody replied to is a note for the reviewers. It is shown next to the count (`1/1 resolved · 1 note`) and automerge never waits for it. You can also make automerge on a PR wait for more approvals: `2` or `3` asks for that many (`1` goes back to whatever the repository requires). And automerge merges no earlier than 5 minutes after the newest approval or request for changes, so that a reviewer who just approved can still add a comment. `--auto-merge-delay` sets that for every PR, and `d` and `D` give one PR its own: the next longer or the next shorter of off, 5, 30 and 60 minutes. The delay counts from the review, so a rebase does not start it again. Set these before turning automerge on, since automerge merges a ready PR at once. These conditions hold back automerge only, `m` still merges whenever GitHub would accept it, and they stay with the PR until it is merged or closed. If GitHub refuses the merge, it tries again only after the PR gets a new head commit. A network or server error is retried after the cooldown.
 - `A` toggles autorerun. Re-runs failed CI jobs automatically. Gives up based on workflow `run_attempt` from the GitHub API.
 - `b` toggles autorebase. Rebases the PR in the background when it falls behind its base branch, one PR at a time per repo and base branch (see below). A failed rebase, usually a missed YubiKey touch, is not retried: the row shows why it failed, a notification asks for you, and its queue waits until you press `b` on it again to retry, or rebase it with `r`.
 - `t` re-runs failed CI jobs manually.
@@ -76,6 +76,7 @@ Or `go run .` from source. All settings have defaults, `--help` for the full lis
 --data-dir                  data directory (default: ~/.gh-pr-lander)
 --auto-max-retries          max autorerun attempts before giving up (default: 3)
 --auto-cooldown             cooldown between auto-merge/rerun attempts (default: 5m)
+--auto-merge-delay          how long automerge waits after the newest review of a PR, 0 for no wait (default: 5m)
 --notifications             desktop notifications (default: true)
 --rebase-countdown          seconds to show success before returning (default: 3)
 --merged-display-duration   how long to show merged PRs (default: 1h)
@@ -90,7 +91,8 @@ Or `go run .` from source. All settings have defaults, `--help` for the full lis
 | `m` | Fast-forward merge |
 | `a` | Toggle automerge for selected PR |
 | `1` / `2` / `3` | Approvals automerge waits for (`1` is the repository's own rule) |
-| `c` | Make automerge wait until every review comment is resolved |
+| `c` | Let automerge merge with review comments unresolved, or make it wait for them again |
+| `d` / `D` | Make automerge wait longer or shorter after the newest review: off, 5, 30 or 60 minutes |
 | `A` | Toggle autorerun for selected PR |
 | `b` | Toggle autorebase for selected PR |
 | `K` / `J` | Move selected PR up / down its autorebase queue |
@@ -115,7 +117,7 @@ The terminal app only works while it runs, and merging needs no YubiKey. `gh-pr-
 gh-pr-lander serve --listen :8080 --token-file /path/to/token --data-dir /data
 ```
 
-The page lists your PRs with their status. Per PR you can switch automerge and autorerun, merge now, and re-run failed jobs. Next to the Automerge switch, in the same box, are the two things it can wait for: `Approvals` (default, 2 or 3) and `Comments` (any or resolved). Set them before turning automerge on. When a condition is holding automerge back, the row says what it waits for. The title opens the PR and the button next to it copies its URL, the CI status opens the workflow run on GitHub, and `Hide` moves a PR into a collapsed section below the list (hidden on the page is separate from hidden in the terminal app). The server does those, and deletes your fork branch after a merge. It never rebases, since that needs the YubiKey. A PR that is behind waits for the terminal app.
+The page lists your PRs with their status. Per PR you can switch automerge and autorerun, merge now, and re-run failed jobs. Next to the Automerge switch, in the same box, are the three things it can wait for: `Approvals` (default, 2 or 3), `Comments` (any or resolved, which is the default) and `Delay` (off, 5, 30 or 60 minutes after the newest review). Set them before turning automerge on. When a condition is holding automerge back, the row says what it waits for. The title opens the PR and the button next to it copies its URL, the CI status opens the workflow run on GitHub, and `Hide` moves a PR into a collapsed section below the list (hidden on the page is separate from hidden in the terminal app). The server does those, and deletes your fork branch after a merge. It never rebases, since that needs the YubiKey. A PR that is behind waits for the terminal app.
 
 - **Token:** `--token-file` names a file holding a GitHub token that can write to the repositories (a classic token with the `repo` scope works). Without the flag it falls back to `GITHUB_TOKEN`, `GH_TOKEN` or `gh`, which is handy for trying it locally.
 - **State:** the switches are kept in `db.yaml` under `--data-dir` (default `~/.gh-pr-lander/server`). Give it a volume that survives restarts.

@@ -33,6 +33,7 @@ type pageData struct {
 type hints struct {
 	Automerge, Approvals, ApprovalsDefault, Approvals2, Approvals3 string
 	Comments, CommentsAny, CommentsResolved, Autorerun             string
+	Delay, DelayOff, Delay5, Delay30, Delay60                      string
 	Merge, MergeNotReady, Rerun, RerunNothing, Refresh, Open       string
 	Updated, Version, MergeGaveUp, RerunGaveUp, Rerunning          string
 	OpenChecks, Copy, Hide, Unhide, ShowHidden                     string
@@ -47,6 +48,11 @@ var pageHints = hints{
 	Comments:         hint.Comments,
 	CommentsAny:      hint.CommentsAny,
 	CommentsResolved: hint.CommentsResolved,
+	Delay:            hint.Delay,
+	DelayOff:         hint.DelayOff,
+	Delay5:           hint.DelayOf(5),
+	Delay30:          hint.DelayOf(30),
+	Delay60:          hint.DelayOf(60),
 	Autorerun:        hint.Autorerun,
 	Merge:            hint.Merge,
 	MergeNotReady:    hint.MergeNotReady,
@@ -107,10 +113,11 @@ type prView struct {
 	Comments mark
 
 	AutoMerge bool
-	// Approvals and ResolvedOnly are the automerge conditions, and Waits is
-	// what they still ask for.
+	// Approvals, ResolvedOnly and Delay are the automerge conditions, and
+	// Waits is what they still ask for.
 	Approvals    int // 1 means no condition: the repository's own rule
 	ResolvedOnly bool
+	Delay        int // minutes after the newest review, 0 for none, -1 for a delay that is no whole minutes
 	Waits        string
 
 	AutoRerun   bool
@@ -171,13 +178,18 @@ func (s *Server) snapshot() pageData {
 			Review:       reviewMark(p),
 			AutoMerge:    s.state.AutoMerge[key],
 			Approvals:    max(s.state.MinApprovals[key], 1),
-			ResolvedOnly: s.state.ResolvedOnly[key],
+			ResolvedOnly: !s.state.AnyComments[key],
+			Delay:        -1,
 			AutoRerun:    s.state.AutoRerun[key],
 			MergeGaveUp:  s.state.IsMergeFailed(key),
 			RerunGaveUp:  s.state.IsRerunFailed(key),
 			CanMerge:     p.OverallStatus == pr.StatusReady,
 			CanRerun:     p.CIStatus == pr.CIFailed && !s.state.Rerunning(p),
 			Rerunning:    s.state.Rerunning(p),
+		}
+
+		if delay := s.state.MergeDelay(key); delay%time.Minute == 0 {
+			v.Delay = int(delay / time.Minute)
 		}
 
 		if p.CommentThreads() > 0 {

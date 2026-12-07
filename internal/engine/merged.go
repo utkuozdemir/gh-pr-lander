@@ -2,6 +2,7 @@ package engine
 
 import (
 	"log/slog"
+	"maps"
 	"strings"
 	"time"
 
@@ -47,6 +48,16 @@ func (s *State) detectMerged() []Work {
 	return works
 }
 
+// dropGone deletes the entries of PRs that are gone and reports whether there
+// were any.
+func dropGone[V any](entries map[string]V, gone func(key string) bool) bool {
+	before := len(entries)
+
+	maps.DeleteFunc(entries, func(key string, _ V) bool { return gone(key) })
+
+	return len(entries) < before
+}
+
 // cleanupAuto drops the switches of PRs that are confirmed gone.
 func (s *State) cleanupAuto() error {
 	openPRs := make(map[string]bool, len(s.PRs))
@@ -54,58 +65,20 @@ func (s *State) cleanupAuto() error {
 		openPRs[p.RepoShort()] = true
 	}
 
-	changed := false
-
-	for key := range s.AutoMerge {
-		if !openPRs[key] && s.isConfirmedGone(key) {
-			delete(s.AutoMerge, key)
-
-			changed = true
-		}
-	}
+	gone := func(key string) bool { return !openPRs[key] && s.isConfirmedGone(key) }
 
 	// The conditions are set before automerge is turned on, so they can be
 	// there without it.
-	for key := range s.MinApprovals {
-		if !openPRs[key] && s.isConfirmedGone(key) {
-			delete(s.MinApprovals, key)
+	changed := dropGone(s.AutoMerge, gone)
+	changed = dropGone(s.MinApprovals, gone) || changed
+	changed = dropGone(s.AnyComments, gone) || changed
+	changed = dropGone(s.Delays, gone) || changed
+	changed = dropGone(s.AutoRebase, gone) || changed
+	changed = dropGone(s.Hidden, gone) || changed
+	changed = dropGone(s.AutoRerun, gone) || changed
 
-			changed = true
-		}
-	}
-
-	for key := range s.ResolvedOnly {
-		if !openPRs[key] && s.isConfirmedGone(key) {
-			delete(s.ResolvedOnly, key)
-
-			changed = true
-		}
-	}
-
-	for key := range s.AutoRebase {
-		if !openPRs[key] && s.isConfirmedGone(key) {
-			delete(s.AutoRebase, key)
-
-			changed = true
-		}
-	}
-
-	for key := range s.Hidden {
-		if !openPRs[key] && s.isConfirmedGone(key) {
-			delete(s.Hidden, key)
-
-			changed = true
-		}
-	}
-
-	for key := range s.AutoRerun {
-		if !openPRs[key] && s.isConfirmedGone(key) {
-			delete(s.AutoRerun, key)
-			delete(s.LastAutoRerun, key)
-
-			changed = true
-		}
-	}
+	// Only saved for PRs with autorerun on, which the line above covers.
+	dropGone(s.LastAutoRerun, gone)
 
 	if !changed {
 		return nil

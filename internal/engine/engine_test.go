@@ -13,6 +13,17 @@ import (
 // fakeClient is a no-op Client used to exercise the state without any network.
 type fakeClient struct {
 	mergeErr error
+	// refresh is what GitHub answers when automerge asks for the PR's reviews
+	// and comments right before a merge. Without it nothing has changed.
+	refresh func(pr.PR) (pr.PR, error)
+}
+
+func (f fakeClient) RefreshReviews(_ context.Context, p pr.PR) (pr.PR, error) {
+	if f.refresh == nil {
+		return p, nil
+	}
+
+	return f.refresh(p)
 }
 
 func (f fakeClient) FastForwardMerge(context.Context, string, string, string) error {
@@ -45,7 +56,8 @@ func testState(t *testing.T, p pr.PR) *State {
 		PRs:              []pr.PR{p},
 		AutoMerge:        map[string]bool{},
 		MinApprovals:     map[string]int{},
-		ResolvedOnly:     map[string]bool{},
+		AnyComments:      map[string]bool{},
+		Delays:           map[string]time.Duration{},
 		AutoRerun:        map[string]bool{},
 		LastAutoRerun:    map[string]time.Time{},
 		Hidden:           map[string]bool{},

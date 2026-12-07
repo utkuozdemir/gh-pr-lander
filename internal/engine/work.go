@@ -56,13 +56,38 @@ type MergedCheckResult struct {
 	Err     error
 }
 
+// ErrHeldBack is the outcome of an automerge that found one of its conditions
+// no longer met when it asked GitHub right before merging. The error names
+// what automerge waits for.
+var ErrHeldBack = errors.New("automerge waits")
+
 // MergeWork fast-forward merges the PR at the head commit it has in p.
+//
+// Automerge decided from the last fetch, which is up to a poll interval old
+// when the owner turns automerge on. So it asks GitHub for the reviews and
+// comments of the PR once more, and merges only if its conditions still hold.
 func (s *State) MergeWork(p pr.PR, auto bool) Work {
 	client := s.Client
+	conds := s.conditions(p.RepoShort())
 
 	return func() Result {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
+
+		if auto {
+			fresh, err := client.RefreshReviews(ctx, p)
+			if err != nil {
+				return MergeResult{PR: p, Auto: auto, Err: fmt.Errorf("look up reviews and comments: %w", err)}
+			}
+
+			if waits := conds.waitsFor(fresh); len(waits) > 0 {
+				return MergeResult{
+					PR:   p,
+					Auto: auto,
+					Err:  fmt.Errorf("%w for %s", ErrHeldBack, strings.Join(waits, ", ")),
+				}
+			}
+		}
 
 		err := client.FastForwardMerge(ctx, p.Repo, p.BaseBranch, p.HeadSHA)
 
@@ -76,6 +101,14 @@ func (s *State) MergeDone(res MergeResult) {
 
 	if res.Err == nil {
 		slog.Info("merged", "pr", key, "auto", res.Auto)
+
+		return
+	}
+
+	// Not a failure. The cooldown stays, otherwise a fetch that still shows
+	// the old state would start the same merge again.
+	if errors.Is(res.Err, ErrHeldBack) {
+		slog.Info("automerge held back right before merging", "pr", key, "reason", res.Err)
 
 		return
 	}

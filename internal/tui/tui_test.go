@@ -27,6 +27,8 @@ func (f fakeClient) FastForwardMerge(context.Context, string, string, string) er
 	return f.mergeErr
 }
 
+func (f fakeClient) RefreshReviews(_ context.Context, p pr.PR) (pr.PR, error) { return p, nil }
+
 func (f fakeClient) FailedWorkflowRunsSummary(context.Context, string, string) (github.WorkflowSummary, error) {
 	return github.WorkflowSummary{}, nil
 }
@@ -388,7 +390,8 @@ func testAutoToggleModel(t *testing.T, p pr.PR) model {
 			PRs:              []pr.PR{p},
 			AutoMerge:        map[string]bool{},
 			MinApprovals:     map[string]int{},
-			ResolvedOnly:     map[string]bool{},
+			AnyComments:      map[string]bool{},
+			Delays:           map[string]time.Duration{},
 			AutoRerun:        map[string]bool{},
 			LastAutoRerun:    map[string]time.Time{},
 			Hidden:           map[string]bool{},
@@ -410,12 +413,21 @@ func TestConditionKeysWorkBeforeAutomergeAndShowOnTheRow(t *testing.T) {
 	updated, _ = updated.(model).handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("c")})
 	m = updated.(model)
 
-	if row := m.renderActivePR(p, false); !strings.Contains(row, "automerge off (2 approvals, comments resolved)") {
+	if row := m.renderActivePR(p, false); !strings.Contains(row, "automerge off (2 approvals, any comments)") {
 		t.Fatalf("expected the row to show the conditions set ahead of automerge, got %q", row)
 	}
 
-	if !strings.Contains(m.status, "automerge off (2 approvals, comments resolved)") {
+	if !strings.Contains(m.status, "automerge off (2 approvals, any comments)") {
 		t.Fatalf("expected the status to say automerge is off, got %q", m.status)
+	}
+
+	// Pressed again, automerge waits for the comments, which is the default
+	// and so not named on the row.
+	updated, _ = m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("c")})
+	m = updated.(model)
+
+	if row := m.renderActivePR(p, false); !strings.Contains(row, "automerge off (2 approvals)") {
+		t.Fatalf("expected the row to show the approvals condition only, got %q", row)
 	}
 
 	m.AutoMerge["org/repo#1"] = true
@@ -432,13 +444,87 @@ func TestConditionKeysWorkBeforeAutomergeAndShowOnTheRow(t *testing.T) {
 
 	p.Approvals, p.ResolvedReviewThreads = 2, 1
 
-	if row := m.renderActivePR(p, false); !strings.Contains(row, "automerge (2 approvals, comments resolved)") {
+	if row := m.renderActivePR(p, false); !strings.Contains(row, "automerge (2 approvals)") {
 		t.Fatalf("expected the row to show the conditions once they are met, got %q", row)
 	}
 
 	updated, _ = m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("1")})
 	if got := updated.(model); got.MinApprovals["org/repo#1"] != 0 {
 		t.Fatalf("expected 1 to drop the approvals condition, got %d", got.MinApprovals["org/repo#1"])
+	}
+}
+
+// d picks the next longer delay and D the next shorter, and neither goes
+// around. With automerge on, a shorter delay can merge the PR at once, so no
+// press may pass through a delay shorter than the one the owner is heading
+// for. The row names a delay the owner picked for the PR, never the one the
+// tool was started with.
+func TestDelayKeysStepThroughTheChoices(t *testing.T) {
+	p := pr.PR{Repo: "org/repo", Number: 1}
+	m := testAutoToggleModel(t, p)
+	m.width = 120
+	m.Config.AutoMergeDelay = 5 * time.Minute
+
+	if row := m.renderActivePR(p, false); strings.Contains(row, "delay") {
+		t.Fatalf("expected no word about the delay the tool was started with, got %q", row)
+	}
+
+	for _, step := range []struct{ key, want string }{
+		{"d", "automerge off (30m delay)"},
+		{"d", "automerge off (60m delay)"},
+		{"d", "automerge off (60m delay)"},
+		{"D", "automerge off (30m delay)"},
+		{"D", "automerge off"},
+		{"D", "automerge off (no delay)"},
+		{"D", "automerge off (no delay)"},
+		{"d", "automerge off"},
+	} {
+		updated, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(step.key)})
+		m = updated.(model)
+
+		// With automerge off, the row has a word about it only for a PR with
+		// a setting of its own.
+		row := m.renderActivePR(p, false)
+		own := strings.Contains(step.want, "delay")
+
+		if !strings.Contains(m.status, step.want) || strings.Contains(row, step.want) != own ||
+			strings.Contains(row, "delay") != own {
+			t.Fatalf(
+				"after %q expected %q in the status and on the row, got %q and %q",
+				step.key,
+				step.want,
+				m.status,
+				row,
+			)
+		}
+	}
+
+	if _, own := m.Delays["org/repo#1"]; own {
+		t.Fatalf("expected no delay of its own once back at the 5 minutes of the tool, got %v", m.Delays)
+	}
+
+	// A review from a minute ago holds automerge back for the rest of the delay.
+	p.LastReviewAt = time.Now().Add(-time.Minute)
+	m.PRs[0] = p
+	m.AutoMerge["org/repo#1"] = true
+
+	if row := m.renderActivePR(p, false); !strings.Contains(row, "automerge waits: 4 more minutes") {
+		t.Fatalf("expected the row to say how long automerge still waits, got %q", row)
+	}
+
+	// The status shows the new delay also while automerge waits.
+	updated, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("d")})
+	m = updated.(model)
+
+	if want := "automerge waits: 29 more minutes (30m delay)"; !strings.Contains(m.status, want) {
+		t.Fatalf("expected the status to show the new delay, got %q", m.status)
+	}
+
+	// A delay the tool was started with that is not one of the choices steps
+	// to the nearest choice on either side.
+	if longer, shorter := stepDelay(10*time.Minute, true), stepDelay(10*time.Minute, false); longer != 30*time.Minute ||
+		shorter != 5*time.Minute {
+		t.Fatalf("expected 30m and 5m around 10m, got %s and %s", longer, shorter)
 	}
 }
 

@@ -574,12 +574,24 @@ func TestComputeCIStatusDoesNotWaitForOptionalChecks(t *testing.T) {
 }
 
 func TestPRFromNodeCountsApprovals(t *testing.T) {
+	newest := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+
 	p := prFromNode(prNode{LatestReviews: reviewConn{Nodes: []reviewNode{
-		{State: "APPROVED"}, {State: "CHANGES_REQUESTED"}, {State: "APPROVED"},
+		{State: "APPROVED", SubmittedAt: newest.Add(-time.Hour)},
+		{State: "CHANGES_REQUESTED", SubmittedAt: newest},
+		{State: "APPROVED", SubmittedAt: newest.Add(-time.Minute)},
 	}}})
 
 	if p.Approvals != 2 {
 		t.Fatalf("expected 2 approvals, got %d", p.Approvals)
+	}
+
+	if !p.LastReviewAt.Equal(newest) {
+		t.Fatalf("expected the newest review at %s, got %s", newest, p.LastReviewAt)
+	}
+
+	if p := prFromNode(prNode{}); !p.LastReviewAt.IsZero() {
+		t.Fatalf("expected no review time on a PR nobody reviewed, got %s", p.LastReviewAt)
 	}
 }
 
@@ -594,7 +606,7 @@ func TestAnnotateNotesCountsThreadsOnlyTheUserWrote(t *testing.T) {
 			`,"nodes":[` + strings.Join(nodes, ",") + `]}}`
 	}
 
-	body := `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[` + strings.Join([]string{
+	body := `{"data":{"repository":{"pullRequest":{"reviewThreads":{"totalCount":6,"nodes":[` + strings.Join([]string{
 		thread(false, 1, "me"),             // a note
 		thread(false, 2, "me", "Me"),       // still only the user, a note
 		thread(false, 2, "me", "reviewer"), // someone replied, a conversation
@@ -659,6 +671,60 @@ func TestAnnotateNotesCountsThreadsOnlyTheUserWrote(t *testing.T) {
 
 	if err := client.annotateNotes(context.Background(), []pr.PR{changed}); err != nil || requests != 2 {
 		t.Fatalf("expected a new lookup for a changed PR, got %d lookups, %v", requests, err)
+	}
+
+	// Asked right before a merge, the answer is never the kept one, and it
+	// is what GitHub says now, not what the PR list had.
+	stale := own
+	stale.ResolvedReviewThreads = stale.ReviewThreads
+
+	fresh, err := client.RefreshReviews(context.Background(), stale)
+	if err != nil || fresh.UnresolvedThreads() != 3 || fresh.Notes != 2 || requests != 3 {
+		t.Fatalf("expected 3 unresolved comments and 2 notes from a new lookup, got %d and %d, %d lookups, %v",
+			fresh.UnresolvedThreads(), fresh.Notes, requests, err)
+	}
+
+	// Someone else's PR has no notes.
+	if fresh, err := client.RefreshReviews(context.Background(), theirs); err != nil || fresh.UnresolvedThreads() != 5 {
+		t.Fatalf("expected all 5 open threads to count on a taken-over PR, got %d, %v", fresh.UnresolvedThreads(), err)
+	}
+}
+
+// The lookup right before a merge brings the reviews too, and counts threads
+// past the first 100, which it cannot see, as unresolved.
+func TestRefreshReviewsReadsReviewsAndCountsUnseenThreadsAsUnresolved(t *testing.T) {
+	body := `{"data":{"repository":{"pullRequest":{
+		"latestOpinionatedReviews":{"nodes":[
+			{"state":"APPROVED","submittedAt":"2026-12-07T10:00:00Z"},
+			{"state":"CHANGES_REQUESTED","submittedAt":"2026-12-07T11:00:00Z"}]},
+		"reviewThreads":{"totalCount":130,"nodes":[
+			{"isResolved":true,"comments":{"totalCount":1,"nodes":[{"author":{"login":"reviewer"}}]}}]}}}}}`
+
+	client := &Client{
+		token:    "token",
+		username: "me",
+		httpClient: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return testJSONResponse(body, nil), nil
+		})},
+	}
+
+	stale := pr.PR{Repo: "org/repo", RepoOwner: "org", RepoName: "repo", Number: 1, Approvals: 2}
+
+	fresh, err := client.RefreshReviews(context.Background(), stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if fresh.Approvals != 1 || !fresh.LastReviewAt.Equal(time.Date(2026, 12, 7, 11, 0, 0, 0, time.UTC)) {
+		t.Fatalf(
+			"expected 1 approval and the newest review at 11:00, got %d and %s",
+			fresh.Approvals,
+			fresh.LastReviewAt,
+		)
+	}
+
+	if fresh.UnresolvedThreads() != 129 {
+		t.Fatalf("expected the 129 threads that are not known to be resolved, got %d", fresh.UnresolvedThreads())
 	}
 }
 

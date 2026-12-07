@@ -330,7 +330,11 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m.SetMinApprovals(p, int(msg.String()[0]-'0'))
 		})
 	case "c":
-		return m.setCondition(m.ToggleResolvedOnly)
+		return m.setCondition(m.ToggleAnyComments)
+	case "d", "D":
+		return m.setCondition(func(p pr.PR) (engine.Work, error) {
+			return m.SetMergeDelay(p, stepDelay(m.MergeDelay(p.RepoShort()), msg.String() == "d"))
+		})
 	case "b":
 		return m.toggleAutoRebase()
 	case "K":
@@ -590,14 +594,36 @@ func (m model) setCondition(set func(pr.PR) (engine.Work, error)) (tea.Model, te
 	return m, tea.Batch(clearStatusCmd(), workCmd(work))
 }
 
+// stepDelay returns the next longer or the next shorter choice, and the
+// current delay at either end. It does not wrap around: with automerge on, a
+// press that passes through a shorter delay could merge the PR.
+func stepDelay(current time.Duration, longer bool) time.Duration {
+	next := current
+
+	for _, choice := range engine.DelayChoices {
+		if longer && choice > current {
+			return choice
+		}
+
+		if !longer && choice < current {
+			next = choice
+		}
+	}
+
+	return next
+}
+
 func (m model) handleMergeResult(msg engine.MergeResult) (tea.Model, tea.Cmd) {
 	key := msg.PR.RepoShort()
 
 	m.MergeDone(msg)
 
-	if msg.Err != nil {
+	switch {
+	case errors.Is(msg.Err, engine.ErrHeldBack):
+		m.status = indicatorWarn.Render("⚠ " + key + ": " + msg.Err.Error())
+	case msg.Err != nil:
 		m.status = errorStyle.Render("✗ Failed to merge " + key + ": " + msg.Err.Error())
-	} else {
+	default:
 		m.status = successStyle.Render("✓ Merged " + key)
 	}
 

@@ -65,15 +65,35 @@ func TestLoadReturnsMalformedYAMLError(t *testing.T) {
 	}
 }
 
+// Waiting for resolved comments used to be asked for per PR, in a list the
+// file no longer has. A file from then still loads, and every PR in it waits
+// for its comments, which is what the list said.
+func TestLoadAcceptsTheListOfAnOlderVersion(t *testing.T) {
+	dir := t.TempDir()
+	old := "auto_merge:\n- org/repo#1\nauto_merge_resolved:\n- org/repo#1\n"
+
+	if err := os.WriteFile(Path(dir), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := Load(dir)
+	if err != nil || !db.AutoMerge["org/repo#1"] || len(db.AutoMergeAnyComments) != 0 {
+		t.Fatalf("expected the old file to load with no PR ignoring comments, got %+v, %v", db, err)
+	}
+}
+
 func TestSaveLoadKeepsConditionsWithAutomergeOnOrOff(t *testing.T) {
 	dir := t.TempDir()
 	approvals := map[string]int{"org/repo#1": 2, "org/repo#9": 3}
-	resolved := map[string]bool{"org/repo#1": true, "org/repo#9": true}
+	anyComments := map[string]bool{"org/repo#1": true, "org/repo#9": true}
+
+	delays := map[string]time.Duration{"org/repo#1": time.Hour, "org/repo#9": 0}
 
 	if err := Save(dir, DB{
-		AutoMerge:          map[string]bool{"org/repo#1": true},
-		AutoMergeApprovals: approvals,
-		AutoMergeResolved:  resolved,
+		AutoMerge:            map[string]bool{"org/repo#1": true},
+		AutoMergeApprovals:   approvals,
+		AutoMergeAnyComments: anyComments,
+		AutoMergeDelays:      delays,
 	}); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -87,7 +107,12 @@ func TestSaveLoadKeepsConditionsWithAutomergeOnOrOff(t *testing.T) {
 		t.Fatalf("unexpected approvals conditions: %v", db.AutoMergeApprovals)
 	}
 
-	if !maps.Equal(db.AutoMergeResolved, resolved) {
-		t.Fatalf("unexpected comments conditions: %v", db.AutoMergeResolved)
+	if !maps.Equal(db.AutoMergeAnyComments, anyComments) {
+		t.Fatalf("unexpected comments conditions: %v", db.AutoMergeAnyComments)
+	}
+
+	// No delay is a choice too, and must not get lost as an empty value.
+	if !maps.Equal(db.AutoMergeDelays, delays) {
+		t.Fatalf("unexpected delays: %v", db.AutoMergeDelays)
 	}
 }

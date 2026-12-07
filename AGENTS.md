@@ -492,10 +492,11 @@ the one with the graph of jobs. The PR's Checks tab does not have the graph.
 
 ## Automerge conditions
 
-`StatusReady` means GitHub would accept the merge. The owner sometimes wants
-automerge to wait for more than that, per PR: a second or third approval, or
-no unresolved review comment. `internal/engine/conditions.go` holds them
-(`MinApprovals`, `ResolvedOnly`), `shouldAutoMerge` checks them, and
+`StatusReady` means GitHub would accept the merge. Automerge waits for more
+than that, per PR: no unresolved review comment, which is the default, a
+second or third approval when the owner asks for it, and a delay after the
+newest review. `internal/engine/conditions.go` holds them (`MinApprovals`,
+`AnyComments`, `Delays`), `shouldAutoMerge` checks them, and
 `AutomergeWaitsFor` puts what is missing into words for both front ends.
 
 - **They hold back automerge only.** `CheckMerge` ignores them, so `m` and
@@ -507,6 +508,69 @@ no unresolved review comment. `internal/engine/conditions.go` holds them
   changed with automerge on or off, survive turning it off, and are dropped
   only when the PR is confirmed gone (`cleanupAuto`). The first design tied
   them to automerge being on, and the owner caught the race on first use.
+- **Waiting for resolved comments is the default.** It used to be something
+  the owner turned on per PR, and "any" was the default. So `db.yaml` lists
+  the exceptions (`auto_merge_any_comments`): the PRs where comments do not
+  matter. A file from before the change still loads, its
+  `auto_merge_resolved` list is ignored, and every PR in it waits for its
+  comments.
+- **Automerge asks for the reviews and comments again right before it
+  merges** (`MergeWork`, `Client.RefreshReviews`) and applies its conditions
+  to the answer. It decides from the last fetch, which is a second or two old
+  when the fetch itself starts the merge, but up to a poll interval (2
+  minutes) old when a switch of the owner does. The owner asked for the
+  comments. The newest review and the approvals come from the same request,
+  since a second approval that prompts the owner to turn automerge on is
+  newer than the fetch, and its delay would be skipped. The lookup is the
+  notes query for one PR (cost 1, measured). The conditions are copied into
+  the `Work` (`conditions`), because a `Work` touches no `State`. A condition
+  that no longer holds gives `ErrHeldBack` with what automerge waits for: not
+  a give-up, and the next fetch shows it. The automerge cooldown stays. It
+  was cleared at first so that the merge follows at once when the comment is
+  resolved, but if the next fetch still shows the old state (the notes cache
+  answers for a PR whose `updatedAt` and thread counts did not move), the
+  same merge starts again on every fetch. So after a held-back merge the next
+  try is up to `--auto-cooldown` (5 minutes) away. A lookup that fails merges
+  nothing and is retried after the cooldown too. What is written between the
+  lookup and the ref update is still missed, since only GitHub's own "require
+  conversation resolution" rule could close that, and it counts notes. `m`
+  and "Merge now" do not ask. An alternative was to start no merge from a
+  switch at all and let the next fetch do it, which needs no lookup. It was
+  not taken because the owner asked for a check at the point of the merge.
+- **The delay counts from the newest review** (`pr.PR.LastReviewAt`), not
+  from when the PR turned ready. It is there so that a reviewer who just
+  approved can still add a comment. The owner first asked for "5 minutes
+  after the PR is ready", and "5 minutes after the last activity on the PR"
+  (`updatedAt`, which does not move when checks finish, measured) was tried
+  on paper next. Both start over after every rebase, since a rebase is a push
+  and makes the PR ready again. With 30 or 60 minutes on a base branch that
+  moves often the PR would go behind again before the delay is over, every
+  time, and never merge. A review time does not change on a rebase, so an
+  approval from an hour ago adds no wait. It is the newest `submittedAt` in
+  `latestOpinionatedReviews`, a plain field on nodes the search already had
+  (cost still 1, measured), so there is no timer in memory and a restart
+  changes nothing. A PR nobody reviewed has no delay.
+- **The delay is `--auto-merge-delay` (default 5m) unless the PR has its
+  own**: off, 5, 30 or 60 minutes (`DelayChoices`), saved in `db.yaml` as
+  `auto_merge_delay_minutes`. Zero is a choice of its own (no delay), so the
+  map holds it. Picking the value the tool was started with removes the PR's
+  entry. A flag value that is not one of the four choices works, but the
+  page then shows no button as pressed for a PR without its own (`Delay` is
+  -1 in the view for anything that is no whole minutes).
+- **A newest review by someone without write access does not count.** The
+  review time comes from `latestOpinionatedReviews(writersOnly: true)`, the
+  same reviews the approval count uses.
+- **The merge comes up to one poll interval after the delay is over.**
+  Automerge is looked at on every fetch and on every switch, and nothing
+  wakes it up in between. The rows count the minutes down on their own.
+- **A PR waiting out its delay keeps its place in the autorebase queue**,
+  unlike a PR that waits for an approval or a resolved comment
+  (`AutomergeWaitsForReviewers`, `rebaseEligible`). The delay is over by
+  itself. The first version treated it like the other conditions, and a
+  freshly approved, green PR then gave up the queue for 5 minutes: the next
+  PR was rebased (a YubiKey touch and a CI run), the first one merged, and
+  the next one was behind again. A PR with a 60 minute delay holds its queue
+  for up to an hour, which is what the owner picked for it.
 - **No approvals condition means the repository's own rule**, not "1". A
   literal 1 would start blocking PRs in repos that require no approval. The
   steps are none, 2 and 3 (`MaxApprovals`).
@@ -536,19 +600,30 @@ no unresolved review comment. `internal/engine/conditions.go` holds them
 - **The terminal app and the server each have their own conditions**, like
   their switches. With automerge on for one PR in both, the looser one wins.
   The owner knows and accepts this: one PR, one place.
-- **Front ends.** Terminal: `1`/`2`/`3` and `c`, always available. The row
+- **Front ends.** Terminal: `1`/`2`/`3`, `c`, and `d`/`D` for a longer or a
+  shorter delay, always available. The delay keys do not go around
+  (`stepDelay`). One key that cycles passed through "off" on the way from 60
+  to 30 minutes, and with automerge on that press merged the PR. The row
   shows `automerge off (2 approvals)` for conditions set ahead, `automerge (2
   approvals)` once on, and `automerge waits: 1 more approval` while holding
-  back. Page: automerge and its conditions are one box (`.auto`), the
-  switch on the left and the two settings stacked on the right, each a row of
+  back. It names what differs from the default, so `any comments` and never
+  "comments resolved", and `30m delay` or `no delay` only for a PR with its
+  own, also after what automerge waits for (`automerge waits: 29 more minutes
+  (30m delay)`), so a key pressed while it waits shows what it set. Page: automerge and its conditions are one box (`.auto`), the
+  switch on the left and the three settings stacked on the right, each a row of
   buttons that shows every choice (the owner picked this over a button that
   cycles on tap: with three values, seeing them beats remembering where the
   cycle is). Each row is one form, and the button pressed carries the value:
   `POST /condition` with `kind=approvals` and `value` 1 to 3, or `kind=comments`
-  and `value` any or resolved. Any other value is refused: read as "any", a
-  missing value would drop the condition and merge over an open comment. On a
-  wide screen the box is one bar as high as the other buttons, and on a phone
-  the settings stack next to the switch, sized to fit a 360px screen. Chrome
+  and `value` any or resolved, or `kind=delay` and `value` 0, 5, 30 or 60.
+  Any other value is refused: read as "any", a missing value would merge over
+  an open comment. On a wide screen the box is one bar as high as the other
+  buttons. With the third setting the bar and the autorerun button next to it
+  need 958px of page (measured in Chrome), so the page column went from 760px
+  to 1000px, and below 1000px the settings stack next to the switch, sized to
+  fit a 360px screen. The delay row is the tightest one there: with 8px of
+  padding in its buttons it fit with nothing to spare, so the stacked buttons
+  have 6px. Chrome
   headless cannot open a window narrower than 500px, so check phone widths by
   loading the page in an `<iframe width="360">` and taking a screenshot of
   that.
@@ -802,7 +877,7 @@ the generated assignment in real bash to prove it stays literal.
   (`reviewThreads(first: 100)`). Threads past the first 100 are not fetched and
   count as unresolved, the same "unknown is not good" rule `computeCIStatus`
   uses for unfetched checks. The `Comments x/y` indicator holds back automerge
-  only when the owner set that condition on the PR (see "Automerge
+  unless the owner said that comments do not matter on the PR (see "Automerge
   conditions").
 - **Taken-over PRs** (a community PR you rebased, re-signed or added commits
   to) are listed with a `⇄ @author` tag. The search is `involves:@me`, which
@@ -837,8 +912,8 @@ the generated assignment in real bash to prove it stays literal.
 - **Branch deletion after merge** only happens on forks you own
   (`HeadRepoOwner == client.Username()`), never same-repo branches. See
   `detectMerged`.
-- **`db.yaml` only stores enabled flags, the hidden PRs, the autorebase queue
-  order and the last autorerun time.** Don't add derived state there, derive it from the API.
+- **`db.yaml` only stores enabled flags, the automerge conditions, the hidden
+  PRs, the autorebase queue order and the last autorerun time.** Don't add derived state there, derive it from the API.
 - **The tool has no git config of its own.** It used to add
   `include.path = ~/.config/gh-pr-lander/gitconfig` to every clone, for a
   separate identity or signing key. Git does that itself with

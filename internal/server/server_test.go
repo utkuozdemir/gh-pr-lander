@@ -27,6 +27,8 @@ type fakeClient struct {
 	merged []string
 }
 
+func (f *fakeClient) RefreshReviews(_ context.Context, p pr.PR) (pr.PR, error) { return p, nil }
+
 func (f *fakeClient) FastForwardMerge(_ context.Context, repo, base, sha string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -260,29 +262,76 @@ func TestConditionsOnThePage(t *testing.T) {
 	}
 }
 
+// The delay after a review is a row of its own. It shows the delay the server
+// was started with until the PR gets its own.
+func TestDelayOnThePage(t *testing.T) {
+	p := readyPR(1, "aaa")
+	p.LastReviewAt = time.Now().Add(-time.Minute)
+
+	s, client := testServer(t, p)
+	s.state.Config.AutoMergeDelay = 5 * time.Minute
+
+	form := url.Values{"key": {"org/repo#1"}, "sha": {"aaa"}, "kind": {"automerge"}}
+
+	_, body := post(t, s, "/toggle", form, nil)
+	s.works.Wait()
+
+	if len(client.merges()) != 0 || !strings.Contains(body, `value="5" aria-pressed="true"`) ||
+		!strings.Contains(body, "Automerge waits for: 4 more minutes") {
+		t.Fatalf("expected automerge to wait out the delay, merges %v, body %q", client.merges(), body)
+	}
+
+	form.Set("kind", "delay")
+	form.Set("value", "30")
+
+	if _, body := post(t, s, "/condition", form, nil); !strings.Contains(body, `value="30" aria-pressed="true"`) ||
+		!strings.Contains(body, "29 more minutes") {
+		t.Fatalf("expected the PR to have its own delay, got %q", body)
+	}
+
+	// A delay the page never offers is refused.
+	for _, value := range []string{"", "7", "-5"} {
+		form.Set("value", value)
+
+		if _, body := post(t, s, "/condition", form, nil); !strings.Contains(body, "unknown automerge condition") {
+			t.Fatalf("expected the delay %q to be refused, got %q", value, body)
+		}
+	}
+
+	// With no delay the ready PR is merged immediately.
+	form.Set("value", "0")
+	post(t, s, "/condition", form, nil)
+	s.works.Wait()
+
+	if len(client.merges()) != 1 {
+		t.Fatalf("expected a merge once the PR has no delay, got %v", client.merges())
+	}
+}
+
 func TestConditionFormIsCheckedLikeTheOthers(t *testing.T) {
 	p := readyPR(1, "aaa")
 	p.ReviewThreads = 1
 
 	s, client := testServer(t, p)
-	form := url.Values{"key": {"org/repo#1"}, "sha": {"aaa"}, "kind": {"comments"}, "value": {"resolved"}}
+	form := url.Values{"key": {"org/repo#1"}, "sha": {"aaa"}, "kind": {"comments"}, "value": {"any"}}
 
 	// A stale page must not change what automerge waits for.
-	stale := url.Values{"key": {"org/repo#1"}, "sha": {"old"}, "kind": {"comments"}, "value": {"resolved"}}
+	stale := url.Values{"key": {"org/repo#1"}, "sha": {"old"}, "kind": {"comments"}, "value": {"any"}}
 	if _, body := post(t, s, "/condition", stale, nil); !strings.Contains(body, "new commit") {
 		t.Fatalf("expected a stale page to be refused, got %q", body)
 	}
 
-	post(t, s, "/condition", form, nil)
-	post(t, s, "/toggle", url.Values{"key": {"org/repo#1"}, "sha": {"aaa"}, "kind": {"automerge"}}, nil)
+	// Automerge waits for the comment with nothing set, and the page shows
+	// that as the choice made.
+	_, body := post(t, s, "/toggle", url.Values{"key": {"org/repo#1"}, "sha": {"aaa"}, "kind": {"automerge"}}, nil)
 	s.works.Wait()
 
-	if len(client.merges()) != 0 {
-		t.Fatal("expected automerge to wait for the unresolved comment")
+	if len(client.merges()) != 0 || !strings.Contains(body, `value="resolved" aria-pressed="true"`) {
+		t.Fatalf("expected automerge to wait for the unresolved comment, merges %v, body %q", client.merges(), body)
 	}
 
-	// A value the page never sends is refused. Read as "any", it would drop
-	// the condition and merge over the comment.
+	// A value the page never sends is refused. Read as "any", it would merge
+	// over the comment.
 	form.Set("value", "")
 
 	if _, body := post(t, s, "/condition", form, nil); !strings.Contains(body, "unknown automerge condition") {

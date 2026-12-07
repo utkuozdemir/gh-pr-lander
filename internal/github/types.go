@@ -128,7 +128,8 @@ type reviewConn struct {
 }
 
 type reviewNode struct {
-	State string `json:"state"`
+	State       string    `json:"state"`
+	SubmittedAt time.Time `json:"submittedAt"`
 }
 
 type threadConn struct {
@@ -247,7 +248,7 @@ const prQuery = `query($query: String!, $after: String) {
           }
         }
         latestOpinionatedReviews(first: 10, writersOnly: true) {
-          nodes { state }
+          nodes { state submittedAt }
         }
         reviewThreads(first: 100) {
           totalCount

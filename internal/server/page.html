@@ -26,7 +26,7 @@ body {
   margin: 0; background: var(--bg); color: var(--text);
   font: 16px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
-main { max-width: 760px; margin: 0 auto; padding: 12px 16px 24px; }
+main { max-width: 1000px; margin: 0 auto; padding: 12px 16px 24px; }
 header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0 12px; }
 h1 { font-size: 18px; margin: 0; display: flex; align-items: center; gap: 8px; }
 h2 { font-size: 13px; margin: 24px 0 8px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
@@ -81,9 +81,10 @@ button {
 }
 button[aria-pressed="true"] { background: var(--on); border-color: var(--on); color: var(--on-text); }
 /* Automerge and what it waits for, as one box. On a wide screen it is one bar
-   as high as the buttons next to it: the switch, then the two settings side
-   by side. On a phone there is no room for that, so the settings stack to the
-   right of the switch and the other buttons wrap below. */
+   as high as the buttons next to it: the switch, then the three settings side
+   by side. The bar and the autorerun button next to it need 958px of page, so
+   anything narrower stacks the settings to the right of the switch and lets
+   the other buttons wrap below. */
 .auto { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .auto > form { display: flex; }
 .auto .switch { flex: 1; padding: 0 14px; border: 0; border-right: 1px solid var(--line); border-radius: 0; font-weight: 600; white-space: nowrap; }
@@ -99,7 +100,7 @@ button[aria-pressed="true"] { background: var(--on); border-color: var(--on); co
 .seg { display: inline-flex; }
 .seg button { min-height: 32px; min-width: 36px; padding: 0 10px; border: 0; border-radius: 6px; font-size: 13px; color: var(--muted); }
 .seg button[aria-pressed="true"] { background: var(--sel); color: var(--text); font-weight: 600; }
-@media (max-width: 640px) {
+@media (max-width: 1000px) {
   .manual { display: contents; }
   /* Sized to fit the 302px a 360px-wide phone leaves inside a card. */
   .auto { width: 100%; border-radius: 10px; }
@@ -109,7 +110,7 @@ button[aria-pressed="true"] { background: var(--on); border-color: var(--on); co
   .auto .conds { flex: 1; flex-direction: column; min-width: 0; }
   .auto .conds form { justify-content: space-between; gap: 6px; min-height: 44px; padding: 0 2px 0 8px; }
   .auto .conds form + form { border-left: 0; border-top: 1px solid var(--line); }
-  .seg button { min-height: 36px; min-width: 34px; padding: 0 8px; }
+  .seg button { min-height: 36px; min-width: 34px; padding: 0 6px; }
 }
 button.go { border-color: var(--ok); color: var(--ok); font-weight: 600; }
 button:disabled { opacity: .4; cursor: default; }
@@ -301,6 +302,18 @@ footer { padding: 14px 0 0; color: var(--muted); font-size: 12px; text-align: ce
             <span class="seg">
               <button name="value" value="any" aria-pressed="{{not .ResolvedOnly}}" title="{{$.Hint.CommentsAny}}">any</button>
               <button name="value" value="resolved" aria-pressed="{{.ResolvedOnly}}" title="{{$.Hint.CommentsResolved}}">resolved</button>
+            </span>
+          </form>
+          <form hx-post="/condition" hx-target="#main" hx-swap="innerHTML">
+            <input type="hidden" name="key" value="{{.Key}}">
+            <input type="hidden" name="sha" value="{{.SHA}}">
+            <input type="hidden" name="kind" value="delay">
+            <span class="lab" title="{{$.Hint.Delay}}">Delay</span>
+            <span class="seg">
+              <button name="value" value="0" aria-pressed="{{eq .Delay 0}}" title="{{$.Hint.DelayOff}}">off</button>
+              <button name="value" value="5" aria-pressed="{{eq .Delay 5}}" title="{{$.Hint.Delay5}}">5m</button>
+              <button name="value" value="30" aria-pressed="{{eq .Delay 30}}" title="{{$.Hint.Delay30}}">30m</button>
+              <button name="value" value="60" aria-pressed="{{eq .Delay 60}}" title="{{$.Hint.Delay60}}">60m</button>
             </span>
           </form>
         </div>

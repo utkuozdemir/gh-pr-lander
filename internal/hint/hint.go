@@ -13,6 +13,8 @@ const (
 	Comments         = "Whether automerge waits for review comments to be resolved."
 	CommentsAny      = "Automerge does not look at review comments."
 	CommentsResolved = "Automerge waits until every review comment is resolved."
+	Delay            = "How long automerge waits after the newest review, so that a reviewer can still add a comment."
+	DelayOff         = "Automerge does not wait after a review."
 	Autorerun        = "Re-run failed GitHub Actions jobs without asking. It gives up after a few tries on the same commit."
 	Merge            = "Fast-forward the base branch to this pull request. No merge commit is created."
 	MergeNotReady    = "This pull request is not ready to merge yet."
@@ -31,6 +33,11 @@ const (
 // ApprovalsAtLeast explains an approvals condition of two or more.
 func ApprovalsAtLeast(approvals int) string {
 	return fmt.Sprintf("Automerge waits for %d approvals.", approvals)
+}
+
+// DelayOf explains a delay of some minutes.
+func DelayOf(minutes int) string {
+	return fmt.Sprintf("Automerge merges no earlier than %d minutes after the newest review.", minutes)
 }
 
 // What a pull request's overall status means.

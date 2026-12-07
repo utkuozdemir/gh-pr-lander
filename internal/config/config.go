@@ -9,12 +9,15 @@ import "time"
 type Config struct {
 	// Version says which build is running, for the page footer, the terminal
 	// header and the log.
-	Version               string
-	Orgs                  []string
-	PollInterval          time.Duration
-	DataDir               string
-	AutoMaxRetries        int
-	AutoCooldown          time.Duration
+	Version        string
+	Orgs           []string
+	PollInterval   time.Duration
+	DataDir        string
+	AutoMaxRetries int
+	AutoCooldown   time.Duration
+	// AutoMergeDelay is how long automerge waits after the newest review of a
+	// PR, unless the owner picked another delay for that PR.
+	AutoMergeDelay        time.Duration
 	Notifications         bool
 	RebaseCountdown       int
 	MergedDisplayDuration time.Duration

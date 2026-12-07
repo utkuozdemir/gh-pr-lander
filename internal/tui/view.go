@@ -290,7 +290,7 @@ func (m model) automergeText(p pr.PR) string {
 	if !m.AutoMerge[key] {
 		name = "automerge off"
 	} else if waits := m.AutomergeWaitsFor(p); len(waits) > 0 {
-		return "automerge waits: " + strings.Join(waits, ", ")
+		name = "automerge waits: " + strings.Join(waits, ", ")
 	}
 
 	var conditions []string
@@ -299,8 +299,14 @@ func (m model) automergeText(p pr.PR) string {
 		conditions = append(conditions, fmt.Sprintf("%d approvals", approvals))
 	}
 
-	if m.ResolvedOnly[key] {
-		conditions = append(conditions, "comments resolved")
+	if m.AnyComments[key] {
+		conditions = append(conditions, "any comments")
+	}
+
+	if delay := m.MergeDelay(key); delay != m.Config.AutoMergeDelay && delay == 0 {
+		conditions = append(conditions, "no delay")
+	} else if delay != m.Config.AutoMergeDelay {
+		conditions = append(conditions, fmt.Sprintf("%dm delay", int(delay.Minutes())))
 	}
 
 	if len(conditions) == 0 {
@@ -423,6 +429,7 @@ func (m model) renderFooter() string {
 		{"a", "automerge"},
 		{"1/2/3", "approvals"},
 		{"c", "comments"},
+		{"d/D", "delay"},
 		{"A", "autorerun"},
 		{"b", "autorebase"},
 		{"J/K", "queue order"},
