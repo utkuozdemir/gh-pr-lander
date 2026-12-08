@@ -843,3 +843,38 @@ func TestChecksURLPicksTheRunWorthLookingAt(t *testing.T) {
 		t.Fatalf("expected the Checks tab for a PR with no checks, got %q", got)
 	}
 }
+
+func TestFetchPRsResolvesUsernameLazilyOnce(t *testing.T) {
+	userCalls := 0
+
+	client := &Client{
+		token: "token",
+		httpClient: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			switch req.URL.Path {
+			case "/user":
+				userCalls++
+
+				return testJSONResponse(`{"login":"me"}`, nil), nil
+			case "/graphql":
+				return testJSONResponse(graphQLPRPage(false, "", graphQLPRNode("org/repo", 1, "sha1")), nil), nil
+			default:
+				return nil, fmt.Errorf("unexpected request path: %s", req.URL.Path)
+			}
+		})},
+	}
+
+	if client.Username() != "" {
+		t.Fatalf("expected empty username before first fetch, got %q", client.Username())
+	}
+
+	for i := range 2 {
+		prs, err := client.FetchPRs(t.Context(), []string{"org"})
+		if err != nil || len(prs) != 1 {
+			t.Fatalf("fetch %d failed: prs=%+v, err=%v", i+1, prs, err)
+		}
+	}
+
+	if userCalls != 1 || client.Username() != "me" {
+		t.Fatalf("expected /user once and username me, got calls=%d user=%q", userCalls, client.Username())
+	}
+}

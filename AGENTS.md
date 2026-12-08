@@ -42,7 +42,7 @@ automerge conditions and what automerge waits for, the re-run count, notes,
 give-up states, recently
 merged PRs, the PR count with the hidden ones, hiding a PR and showing the
 hidden ones, opening the PR and its checks on GitHub, copying the PR's URL,
-refresh, the running version (terminal header, page
+pausing background refreshes, refresh, the running version (terminal header, page
 footer), and an explanation of every control and status (hover text on the
 page, the `?` help view in the terminal app, both from `internal/hint`).
 
@@ -74,7 +74,8 @@ main  ──>  tui     ──>  engine ──> github ──> pr
   runs as a real foreground process (`tea.ExecProcess`) because YubiKey signing
   needs an interactive touch/PIN prompt.
 - **`internal/store`** — loads/saves `db.yaml` (which PRs have automerge /
-  autorerun on, and the last autorerun time). Atomic write via temp+rename.
+  autorerun on, the last autorerun time, conditions, hidden PRs, and whether
+  background refreshes are `paused`). Atomic write via temp+rename.
   Everything else (retry counts, etc.) is derived live from the API so the file
   stays tiny.
 - **`internal/notify`** — desktop notifications (macOS osascript + terminal
@@ -126,11 +127,17 @@ and the `engine.Client` interface.**
 
 Polling used to be UI-driven: a `tickMsg` every interval kicked off a fetch, and
 effects of an action only showed up on the next tick. Now `github.Poller` runs
-in its own goroutine (`Poller.Run(ctx)`), fetches immediately on start, then on
-every interval tick **and** on every `Refresh()` request, and streams
-`FetchResult`s over a channel. The TUI consumes them with `waitForResultsCmd`,
-which blocks on the channel and re-issues itself after each result — a
-continuous update stream.
+in its own goroutine (`Poller.Run(ctx)`), fetches immediately on start (unless
+`SetPaused(true)` was called first), then on every interval tick **and** on
+every `Refresh()` request, and streams `FetchResult`s over a channel. The TUI
+consumes them with `waitForResultsCmd`, which blocks on the channel and
+re-issues itself after each result, a continuous update stream. Both front ends
+load `State.Paused` from `db.yaml` and call `poller.SetPaused` before starting
+`Poller.Run` so an instance started paused makes zero GitHub API calls on
+launch. While paused, `Refresh()` (including post-action immediate and
+15s/30s follow-up refreshes) still fetches, and `SetPaused(false)` fetches right
+away and restarts the periodic timer. On the page, the browser's 10s local
+`GET /prs` poll keeps running while paused because it hits only the server.
 
 After any action (merge, rerun, rebase, toggle automerge) the model calls
 `refresh()` (wired to `Poller.Refresh`) so the new state is fetched right away

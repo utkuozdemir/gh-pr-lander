@@ -15,6 +15,7 @@ import (
 	"github.com/utkuozdemir/gh-pr-lander/internal/github"
 	"github.com/utkuozdemir/gh-pr-lander/internal/hint"
 	"github.com/utkuozdemir/gh-pr-lander/internal/pr"
+	"github.com/utkuozdemir/gh-pr-lander/internal/store"
 )
 
 // fakeClient is a no-op Client used to exercise the model without any network.
@@ -760,5 +761,79 @@ func TestViewWithEveryPRHiddenSaysSoAndKeepsOneError(t *testing.T) {
 	view := m.View()
 	if strings.Contains(view, "Loading PRs") || strings.Count(view, "boom") != 1 {
 		t.Fatalf("expected no loading screen and the error once, got %q", view)
+	}
+}
+
+func TestPausePersistsTogglesAndShowsState(t *testing.T) {
+	dir := t.TempDir()
+	if err := store.Save(dir, store.DB{Paused: true}); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	var calls []bool
+
+	cfg := config.Config{DataDir: dir, PollInterval: 2 * time.Minute}
+	m := NewModel(cfg, fakeClient{}, nil, func() {}, func(paused bool) {
+		calls = append(calls, paused)
+	}).(model)
+	m.width, m.height = 120, 40
+
+	if m.loading {
+		t.Fatal("expected loading to be false when starting paused")
+	}
+
+	if len(calls) != 1 || !calls[0] {
+		t.Fatalf("expected NewModel to apply persisted paused=true, got %v", calls)
+	}
+
+	view := m.View()
+	if !strings.Contains(view, "Background refresh is paused. Press R to refresh or p to resume.") {
+		t.Fatalf("expected paused empty state, got %q", view)
+	}
+
+	if !strings.Contains(m.renderHeader(), "⏸ paused") {
+		t.Fatalf("expected paused indicator in header, got %q", m.renderHeader())
+	}
+
+	footer := m.renderFooter()
+	if !strings.Contains(footer, "p resume") || strings.Index(footer, "p resume") > strings.Index(footer, "R refresh") {
+		t.Fatalf("expected p resume to the left of R refresh, got %q", footer)
+	}
+
+	// A failed manual refresh before the first successful fetch still shows the error.
+	updated, _ := m.Update(resultsMsg{err: errors.New("offline")})
+	m = updated.(model)
+
+	if view = m.View(); !strings.Contains(view, "Error: offline") {
+		t.Fatalf("expected fetch error while paused before first fetch, got %q", view)
+	}
+
+	// After a manual fetch succeeds with 0 PRs while paused, show "No open PRs found."
+	updated, _ = m.Update(resultsMsg{prs: nil})
+	m = updated.(model)
+
+	if view = m.View(); !strings.Contains(view, "No open PRs found.") {
+		t.Fatalf("expected empty PR list message after fetch, got %q", view)
+	}
+
+	// Pressing p resumes and marks loading=true.
+	updated, _ = m.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("p")})
+	m = updated.(model)
+
+	if m.Paused || !m.loading {
+		t.Fatalf("expected resumed state with loading=true, got paused=%v loading=%v", m.Paused, m.loading)
+	}
+
+	if len(calls) != 2 || calls[1] {
+		t.Fatalf("expected setPaused(false) on resume, got %v", calls)
+	}
+
+	if footer = m.renderFooter(); !strings.Contains(footer, "p pause") {
+		t.Fatalf("expected p pause in footer when resumed, got %q", footer)
+	}
+
+	reloaded, err := store.Load(dir)
+	if err != nil || reloaded.Paused {
+		t.Fatalf("expected paused=false persisted in db.yaml, got %v, err %v", reloaded.Paused, err)
 	}
 }

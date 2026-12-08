@@ -184,9 +184,10 @@ func (c *Client) lookUpThreads(ctx context.Context, p pr.PR) (threadCounts, erro
 		}
 
 		onlyTheUser := true
+		username := c.Username()
 
 		for _, comment := range comments.Nodes {
-			if !strings.EqualFold(comment.Author.Login, c.username) {
+			if !strings.EqualFold(comment.Author.Login, username) {
 				onlyTheUser = false
 
 				break

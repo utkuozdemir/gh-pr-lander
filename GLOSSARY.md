@@ -40,6 +40,10 @@ _Avoid_: retry, rerun attempt
 A pull request the owner chose not to look at, such as an old one blocked on something. It leaves the list and stops notifying, and nothing else about it changes: it is still watched, and its automerge and re-runs go on. It stays hidden until the owner un-hides it or it is merged or closed.
 _Avoid_: ignored, muted, archived, snoozed
 
+**Paused**:
+An instance-wide mode that stops periodic background refreshes from GitHub while leaving manual refreshes, post-action refreshes, and per-pull-request automation unchanged.
+_Avoid_: offline, disabled, suspended
+
 **Terminal app**:
 The tool as run on the owner's own machine, where signing is possible. It works on its own, with no server.
 

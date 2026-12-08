@@ -53,6 +53,8 @@ func (m model) View() string {
 	case m.err != nil && len(items) == 0 && len(m.PRs) == 0:
 		b.WriteString(errorStyle.Render("  Error: " + m.err.Error()))
 		b.WriteString("\n")
+	case m.Paused && m.lastFetch.IsZero() && len(items) == 0 && len(m.PRs) == 0:
+		b.WriteString("  Background refresh is paused. Press R to refresh or p to resume.\n")
 	case len(items) == 0 && len(m.PRs) > 0:
 		b.WriteString("  Every open PR is hidden.\n")
 	case len(items) == 0:
@@ -86,29 +88,34 @@ func (m model) View() string {
 func (m model) renderHeader() string {
 	title := headerStyle.Render("gh-pr-lander")
 
-	var info string
+	var parts []string
+	if m.Paused {
+		parts = append(parts, indicatorWarn.Render("⏸ paused"))
+	}
+
 	if m.loading {
-		info = m.spinner.View() + " refreshing"
+		parts = append(parts, headerInfoStyle.Render(m.spinner.View()+" refreshing"))
 	} else if !m.lastFetch.IsZero() {
 		ago := time.Since(m.lastFetch).Truncate(time.Second)
-		info = fmt.Sprintf("↻ %s ago", ago)
+		parts = append(parts, headerInfoStyle.Render(fmt.Sprintf("↻ %s ago", ago)))
 	}
 
 	listed, hidden := m.Shown()
 
-	prCount := ""
 	if len(listed) > 0 {
-		prCount = fmt.Sprintf(" · %d PRs", len(listed))
+		prCount := fmt.Sprintf("%d PRs", len(listed))
 		if len(listed) == 1 {
-			prCount = " · 1 PR"
+			prCount = "1 PR"
 		}
+
+		parts = append(parts, headerInfoStyle.Render(prCount))
 	}
 
 	if len(hidden) > 0 {
-		prCount += fmt.Sprintf(" · %d hidden", len(hidden))
+		parts = append(parts, headerInfoStyle.Render(fmt.Sprintf("%d hidden", len(hidden))))
 	}
 
-	right := headerInfoStyle.Render(info + prCount)
+	right := strings.Join(parts, headerInfoStyle.Render(" · "))
 
 	// The version is the first thing to give way on a narrow terminal. A
 	// header wider than the screen wraps and pushes the list down.
@@ -422,6 +429,11 @@ func (m model) renderFooter() string {
 		return footerStyle.Render(keys)
 	}
 
+	pauseDesc := "pause"
+	if m.Paused {
+		pauseDesc = "resume"
+	}
+
 	keys := []footerKey{
 		{"m", "merge"},
 		{"r", "rebase"},
@@ -437,6 +449,7 @@ func (m model) renderFooter() string {
 		{"O", "checks"},
 		{"y", "copy URL"},
 		{"h", "hide"},
+		{"p", pauseDesc},
 		{"R", "refresh"},
 		{"?", "help"},
 		{"q", "quit"},

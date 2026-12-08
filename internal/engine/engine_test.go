@@ -69,3 +69,56 @@ func testState(t *testing.T, p pr.PR) *State {
 		RerunInFlightSHA: map[string]string{},
 	}
 }
+
+func TestTogglePausedPersistsAndSurvivesCleanup(t *testing.T) {
+	cfg := config.Config{DataDir: t.TempDir(), PollInterval: 2 * time.Minute}
+
+	s, err := New(cfg, fakeClient{})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	if s.Paused {
+		t.Fatal("expected paused to default to false")
+	}
+
+	paused, err := s.TogglePaused()
+	if err != nil || !paused || !s.Paused {
+		t.Fatalf("expected paused=true after toggle, got %v (state %v), err %v", paused, s.Paused, err)
+	}
+
+	// Reloading from db.yaml preserves the paused state.
+	reloaded, err := New(cfg, fakeClient{})
+	if err != nil || !reloaded.Paused {
+		t.Fatalf("expected reloaded state to be paused, got %v, err %v", reloaded.Paused, err)
+	}
+
+	// cleanupAuto (dropping gone PRs) never clears instance-wide pause.
+	reloaded.AutoMerge["org/repo#1"] = true
+	reloaded.RecentlyMerged["org/repo#1"] = &MergedPR{
+		PR:        pr.PR{Repo: "org/repo", Number: 1},
+		Confirmed: true,
+	}
+
+	if err := reloaded.cleanupAuto(); err != nil {
+		t.Fatalf("cleanupAuto: %v", err)
+	}
+
+	if !reloaded.Paused {
+		t.Fatal("cleanupAuto should not clear paused")
+	}
+
+	paused, err = reloaded.TogglePaused()
+	if err != nil || paused || reloaded.Paused {
+		t.Fatalf("expected paused=false after second toggle, got %v, err %v", paused, err)
+	}
+
+	// SetPaused is idempotent and reports whether the state changed.
+	if changed, err := reloaded.SetPaused(false); err != nil || changed {
+		t.Fatalf("expected no-op SetPaused(false), got changed=%v, err=%v", changed, err)
+	}
+
+	if changed, err := reloaded.SetPaused(true); err != nil || !changed || !reloaded.Paused {
+		t.Fatalf("expected changed=true on SetPaused(true), got changed=%v, err=%v", changed, err)
+	}
+}

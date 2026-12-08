@@ -78,14 +78,13 @@ func runTerminal(args []string) error {
 		return err
 	}
 
-	client, err := newClient(token)
-	if err != nil {
-		return err
-	}
+	client := github.New(token)
 
 	// The poller fetches PRs in the background and streams results to the TUI;
-	// the TUI can ask it to refresh immediately after an action.
+	// the TUI can ask it to refresh immediately after an action. Build the
+	// model first so it applies any persisted pause state before Run starts.
 	poller := github.NewPoller(client, cfg.Orgs, cfg.PollInterval)
+	m := tui.NewModel(cfg, client, poller.Results(), poller.Refresh, poller.SetPaused)
 
 	ctx, cancelPoller := context.WithCancel(context.Background())
 	defer cancelPoller()
@@ -95,7 +94,6 @@ func runTerminal(args []string) error {
 		return poller.Run(gctx)
 	})
 
-	m := tui.NewModel(cfg, client, poller.Results(), poller.Refresh)
 	p := tea.NewProgram(m, tea.WithAltScreen())
 
 	_, runErr := p.Run()
@@ -112,19 +110,6 @@ func runTerminal(args []string) error {
 	}
 
 	return nil
-}
-
-func newClient(token string) (*github.Client, error) {
-	client := github.New(token)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	if err := client.ResolveUsername(ctx); err != nil {
-		return nil, fmt.Errorf("could not resolve GitHub username: %w", err)
-	}
-
-	return client, nil
 }
 
 // serveOptions are the settings only the server has.

@@ -36,8 +36,9 @@ type model struct {
 	// needs no terminal live in the engine, shared with the server.
 	*engine.State
 
-	results <-chan github.FetchResult
-	refresh func() // ask the poller to fetch immediately
+	results   <-chan github.FetchResult
+	refresh   func()     // ask the poller to fetch immediately
+	setPaused func(bool) // pause or resume background polling
 
 	cursor    int
 	width     int
@@ -59,10 +60,16 @@ type model struct {
 	quitting bool
 }
 
-// NewModel builds the initial TUI model. results/refresh come from a
+// NewModel builds the initial TUI model. results/refresh/setPaused come from a
 // github.Poller owned by the caller. It returns a tea.Model so callers do not
 // depend on the unexported concrete type.
-func NewModel(cfg config.Config, client Client, results <-chan github.FetchResult, refresh func()) tea.Model {
+func NewModel(
+	cfg config.Config,
+	client Client,
+	results <-chan github.FetchResult,
+	refresh func(),
+	setPaused func(bool),
+) tea.Model {
 	s := spinner.New()
 	s.Spinner = spinner.Dot
 	s.Style = lipgloss.NewStyle().Foreground(colorCyan)
@@ -75,11 +82,16 @@ func NewModel(cfg config.Config, client Client, results <-chan github.FetchResul
 		status = errorStyle.Render("✗ Failed to load db.yaml: " + err.Error())
 	}
 
+	if setPaused != nil {
+		setPaused(state.Paused)
+	}
+
 	return model{
 		State:       state,
 		results:     results,
 		refresh:     refresh,
-		loading:     true,
+		setPaused:   setPaused,
+		loading:     !state.Paused,
 		status:      status,
 		spinner:     s,
 		rebaseState: make(map[string]autoRebaseState),
@@ -354,6 +366,8 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.cursor = min(m.cursor, max(0, len(m.displayItems())-1))
 
 		return m, nil
+	case "p":
+		return m.togglePaused()
 	case "R", "ctrl+r":
 		m.status = ""
 		m.triggerRefresh()
@@ -537,6 +551,28 @@ func (m model) toggleHidden() (tea.Model, tea.Cmd) {
 
 	// The row left the list, or moved within it.
 	m.cursor = min(m.cursor, max(0, len(m.displayItems())-1))
+
+	return m, clearStatusCmd()
+}
+
+func (m model) togglePaused() (tea.Model, tea.Cmd) {
+	paused, err := m.TogglePaused()
+	if m.setPaused != nil {
+		m.setPaused(paused)
+	}
+
+	if !paused {
+		m.loading = true
+	}
+
+	switch {
+	case err != nil:
+		m.status = errorStyle.Render("✗ Failed to save db.yaml: " + err.Error())
+	case paused:
+		m.status = indicatorWarn.Render("⏸ Background refresh paused")
+	default:
+		m.status = indicatorNone.Render("▶ Background refresh resumed")
+	}
 
 	return m, clearStatusCmd()
 }

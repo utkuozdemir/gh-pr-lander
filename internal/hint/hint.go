@@ -21,6 +21,8 @@ const (
 	Rerun            = "Re-run the failed GitHub Actions jobs of the latest commit."
 	RerunNothing     = "There are no failed checks to re-run."
 	Rerunning        = "A re-run was started. GitHub takes a moment to show it."
+	Pause            = "Stop automatic background refreshes from GitHub. Manual refresh still works."
+	Resume           = "Resume automatic background refreshes and fetch from GitHub now."
 	Refresh          = "Fetch the pull requests from GitHub now."
 	Open             = "Open the pull request on GitHub."
 	OpenChecks       = "Open the checks on GitHub: the workflow run that failed or is still running, else the largest one."
@@ -73,5 +75,6 @@ const (
 	QueueActive      = "This pull request holds its autorebase queue. The ones behind it wait for it to merge."
 	QueueWaiting     = "Its place in the autorebase queue. It is rebased when the ones before it are merged."
 	Updated          = "When the list was last fetched from GitHub."
+	Paused           = "Automatic background refreshes are paused."
 	Version          = "The version that is running."
 )

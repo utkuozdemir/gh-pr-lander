@@ -40,6 +40,7 @@ var helpSections = []helpSection{
 		{"y", hint.Copy},
 		{"h", hint.Hide + " Press again on a hidden one to put it back."},
 		{"H", hint.ShowHidden},
+		{"p", hint.Pause + " Press again to resume."},
 		{"R", hint.Refresh},
 		{"?", "Show this help."},
 		{"q", "Quit."},
@@ -56,6 +57,7 @@ var helpSections = []helpSection{
 		{"CHECKING", hint.Checking},
 		{"MERGED", hint.Merged},
 		{"CLOSED", hint.Closed},
+		{"⏸ paused", hint.Paused},
 	}},
 	{"On a row", []helpEntry{
 		{"Base", hint.BaseBehind + " \"behind (not enforced)\": " + hint.BaseUnenforced},

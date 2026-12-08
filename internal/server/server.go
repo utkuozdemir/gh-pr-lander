@@ -34,9 +34,10 @@ type Server struct {
 	fetchErr  error
 	fetched   chan struct{} // closed and replaced when a fetch result arrives
 
-	refresh  func()        // ask the poller to fetch immediately
-	followUp time.Duration // how long after an action to fetch once more
-	tmpl     *template.Template
+	refresh   func()        // ask the poller to fetch immediately
+	setPaused func(bool)    // pause or resume background polling
+	followUp  time.Duration // how long after an action to fetch once more
+	tmpl      *template.Template
 
 	// works tracks the GitHub calls and timers started by the fetch loop, so
 	// Run can wait for them. stop tells the timers to give up.
@@ -45,7 +46,7 @@ type Server struct {
 }
 
 // New builds a server on the switches saved in the config's data directory.
-func New(cfg config.Config, client engine.Client, refresh func()) (*Server, error) {
+func New(cfg config.Config, client engine.Client, refresh func(), setPaused func(bool)) (*Server, error) {
 	state, err := engine.New(cfg, client)
 	if err != nil {
 		return nil, err
@@ -56,13 +57,18 @@ func New(cfg config.Config, client engine.Client, refresh func()) (*Server, erro
 		return nil, err
 	}
 
+	if setPaused != nil {
+		setPaused(state.Paused)
+	}
+
 	return &Server{
-		state:    state,
-		refresh:  refresh,
-		followUp: 15 * time.Second,
-		tmpl:     tmpl,
-		fetched:  make(chan struct{}),
-		stop:     make(chan struct{}),
+		state:     state,
+		refresh:   refresh,
+		setPaused: setPaused,
+		followUp:  15 * time.Second,
+		tmpl:      tmpl,
+		fetched:   make(chan struct{}),
+		stop:      make(chan struct{}),
 	}, nil
 }
 
@@ -188,6 +194,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /hide", s.handleHide)
 	mux.HandleFunc("POST /merge", s.handleMerge)
 	mux.HandleFunc("POST /rerun", s.handleRerun)
+	mux.HandleFunc("POST /pause", s.handlePause)
 	mux.HandleFunc("POST /refresh", s.handleRefresh)
 	mux.Handle("GET /static/", http.FileServerFS(assets))
 	// iOS also asks for the icon at this fixed address, whatever the page says.
@@ -217,7 +224,49 @@ func (s *Server) handlePage(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (s *Server) handleList(w http.ResponseWriter, _ *http.Request) {
-	s.render(w, "list", flash{})
+	s.render(w, "listResponse", flash{})
+}
+
+// handlePause sets background polling to the requested state idempotently.
+// Calls from stale browser tabs therefore never flip into the wrong state, and
+// resuming waits for the immediate fetch triggered by setPaused.
+func (s *Server) handlePause(w http.ResponseWriter, r *http.Request) {
+	want, err := strconv.ParseBool(r.FormValue("paused"))
+	if err != nil {
+		http.Error(w, "unknown pause state", http.StatusBadRequest)
+
+		return
+	}
+
+	s.mu.Lock()
+	changed, saveErr := s.state.SetPaused(want)
+	fetched := s.fetched
+
+	if s.setPaused != nil {
+		s.setPaused(want)
+	}
+
+	s.mu.Unlock()
+
+	if saveErr != nil {
+		s.render(w, "main", flash{Text: "Failed to save pause state: " + saveErr.Error(), Err: true})
+
+		return
+	}
+
+	if want {
+		s.render(w, "main", flash{Text: "Background refresh paused"})
+
+		return
+	}
+
+	if !changed || s.setPaused == nil {
+		s.render(w, "main", flash{Text: "Background refresh resumed"})
+
+		return
+	}
+
+	s.waitAndRender(w, r, fetched, "Background refresh resumed")
 }
 
 // handleRefresh fetches now and answers with the fresh list, so the button
@@ -228,10 +277,13 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 
 	s.refresh()
+	s.waitAndRender(w, r, fetched, "Refreshed")
+}
 
+func (s *Server) waitAndRender(w http.ResponseWriter, r *http.Request, fetched <-chan struct{}, okText string) {
 	select {
 	case <-fetched:
-		s.render(w, "main", flash{Text: "Refreshed"})
+		s.render(w, "main", flash{Text: okText})
 	case <-r.Context().Done():
 	case <-time.After(15 * time.Second):
 		s.render(w, "main", flash{Text: "GitHub is slow to answer, the list will update when it does", Err: true})

@@ -28,6 +28,8 @@ body {
 }
 main { max-width: 1000px; margin: 0 auto; padding: 12px 16px 24px; }
 header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0 12px; }
+.head-actions { display: flex; align-items: center; gap: 8px; }
+.head-actions form { margin: 0; }
 h1 { font-size: 18px; margin: 0; display: flex; align-items: center; gap: 8px; }
 h2 { font-size: 13px; margin: 24px 0 8px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .meta { color: var(--muted); font-size: 13px; margin-bottom: 8px; }
@@ -204,25 +206,33 @@ footer { padding: 14px 0 0; color: var(--muted); font-size: 12px; text-align: ce
 </html>
 {{end}}
 
+{{define "pause"}}<form hx-post="/pause" hx-target="#main" hx-swap="innerHTML"><input type="hidden" name="paused" value="{{not .Paused}}"><button aria-pressed="{{.Paused}}" title="{{if .Paused}}{{.Hint.Resume}}{{else}}{{.Hint.Pause}}{{end}}">{{if .Paused}}Paused{{else}}Pause{{end}}</button></form>{{end}}
+
 {{define "main"}}
 <header>
   <h1><img src="/static/favicon.svg" alt="" width="24" height="24">Pull requests</h1>
-  <form hx-post="/refresh"><button title="{{.Hint.Refresh}}">Refresh</button></form>
+  <div class="head-actions">
+    <span id="pause-wrap">{{template "pause" .}}</span>
+    <form hx-post="/refresh"><button title="{{.Hint.Refresh}}">Refresh</button></form>
+  </div>
 </header>
 {{if .Flash.Text}}<div class="flash note{{if .Flash.Err}} err{{end}}" role="status">{{.Flash.Text}}</div>{{end}}
 {{template "list" .}}
 {{end}}
 
+{{/* Polling GET /prs replaces #list and updates the header pause button out-of-band so open tabs stay in sync. */}}
+{{define "listResponse"}}{{template "list" .}}<span id="pause-wrap" hx-swap-oob="innerHTML">{{template "pause" .}}</span>{{end}}
+
 {{define "list"}}
 <div id="list" hx-get="/prs" hx-trigger="every 10s" hx-target="this" hx-swap="outerHTML">
   {{/* The forms below name their own target. Without it they would inherit this element's and put the whole answer, header included, in place of the list. */}}
   {{if .FetchErr}}<div class="flash err">Could not reach GitHub: {{.FetchErr}}</div>{{end}}
-  <div class="meta"><span title="{{.Hint.Updated}}">Updated <span {{if ge .Fetched.Seconds 0}}data-age="{{.Fetched.Seconds}}"{{end}}>{{.Fetched.Text}}</span></span>{{if .PRs}} · {{len .PRs}} PR{{if ne (len .PRs) 1}}s{{end}}{{end}}{{if .Hidden}} · {{len .Hidden}} hidden{{end}}</div>
+  <div class="meta"><span title="{{.Hint.Updated}}">Updated <span {{if ge .Fetched.Seconds 0}}data-age="{{.Fetched.Seconds}}"{{end}}>{{.Fetched.Text}}</span></span>{{if .Paused}} · <span class="warn" title="{{.Hint.Paused}}">paused</span>{{end}}{{if .PRs}} · {{len .PRs}} PR{{if ne (len .PRs) 1}}s{{end}}{{end}}{{if .Hidden}} · {{len .Hidden}} hidden{{end}}</div>
 
   {{range .PRs}}
   {{template "card" .}}
   {{else}}
-  <div class="empty">{{if .Hidden}}Every open pull request is hidden.{{else}}No open pull requests.{{end}}</div>
+  <div class="empty">{{if .Hidden}}Every open pull request is hidden.{{else if and .Paused (lt .Fetched.Seconds 0)}}Background refresh is paused. Press Refresh to fetch or Paused to resume.{{else}}No open pull requests.{{end}}</div>
   {{end}}
 
   {{if .Hidden}}

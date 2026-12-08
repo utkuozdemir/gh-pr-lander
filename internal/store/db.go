@@ -1,7 +1,9 @@
 // Package store persists the small amount of state the tool keeps between
 // runs: which PRs have auto-merge / auto-rerun / auto-rebase enabled, the
-// auto-rebase queue order, and the last auto-rerun time (for cooldowns). Everything else (retry counts, etc.) is derived live
-// from the GitHub API, so the on-disk file stays tiny and disposable.
+// auto-rebase queue order, the last auto-rerun time (for cooldowns), and
+// whether background refreshes are paused. Everything else (retry counts, etc.)
+// is derived live from the GitHub API, so the on-disk file stays tiny and
+// disposable.
 package store
 
 import (
@@ -35,6 +37,8 @@ type DB struct {
 	AutoRebase map[string]int
 	// Hidden is the PRs the owner chose not to look at.
 	Hidden map[string]bool
+	// Paused stops automatic background refreshes from GitHub.
+	Paused bool
 }
 
 // dbData is the on-disk YAML shape.
@@ -48,6 +52,7 @@ type dbData struct {
 	AutoRerunLast map[string]time.Time `yaml:"auto_rerun_last,omitempty"`
 	AutoRebase    map[string]int       `yaml:"auto_rebase,omitempty"`
 	Hidden        []string             `yaml:"hidden,omitempty"`
+	Paused        bool                 `yaml:"paused,omitempty"`
 }
 
 // Path returns the location of the db file inside the data dir.
@@ -106,13 +111,14 @@ func Load(dataDir string) (DB, error) {
 
 	maps.Copy(db.AutoRerunLast, d.AutoRerunLast)
 	maps.Copy(db.AutoRebase, d.AutoRebase)
+	db.Paused = d.Paused
 
 	return db, nil
 }
 
 // Save writes the db file atomically (write temp, then rename).
 func Save(dataDir string, db DB) error {
-	var d dbData
+	d := dbData{Paused: db.Paused}
 
 	for key := range db.AutoMerge {
 		d.AutoMerge = append(d.AutoMerge, key)

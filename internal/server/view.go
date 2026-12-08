@@ -21,6 +21,7 @@ type pageData struct {
 	Hint     hints
 	Version  string
 	Flash    flash
+	Paused   bool
 	PRs      []prView
 	Hidden   []prView // the PRs the owner hid, shown in a section that opens on request
 	Gone     []goneView
@@ -35,6 +36,7 @@ type hints struct {
 	Comments, CommentsAny, CommentsResolved, Autorerun             string
 	Delay, DelayOff, Delay5, Delay30, Delay60                      string
 	Merge, MergeNotReady, Rerun, RerunNothing, Refresh, Open       string
+	Pause, Resume, Paused                                          string
 	Updated, Version, MergeGaveUp, RerunGaveUp, Rerunning          string
 	OpenChecks, Copy, Hide, Unhide, ShowHidden                     string
 }
@@ -58,6 +60,9 @@ var pageHints = hints{
 	MergeNotReady:    hint.MergeNotReady,
 	Rerun:            hint.Rerun,
 	RerunNothing:     hint.RerunNothing,
+	Pause:            hint.Pause,
+	Resume:           hint.Resume,
+	Paused:           hint.Paused,
 	Refresh:          hint.Refresh,
 	Open:             hint.Open,
 	Updated:          hint.Updated,
@@ -150,7 +155,12 @@ func (s *Server) snapshot() pageData {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	data := pageData{Fetched: age{Text: "not yet", Seconds: -1}, Version: s.state.Config.Version, Hint: pageHints}
+	data := pageData{
+		Fetched: age{Text: "not yet", Seconds: -1},
+		Version: s.state.Config.Version,
+		Hint:    pageHints,
+		Paused:  s.state.Paused,
+	}
 
 	if !s.lastFetch.IsZero() {
 		data.Fetched = ago(s.lastFetch)

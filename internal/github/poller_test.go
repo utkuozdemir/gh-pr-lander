@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/utkuozdemir/gh-pr-lander/internal/pr"
@@ -112,4 +113,99 @@ func TestPollerStopsOnContextCancel(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("poller did not stop on cancel")
 	}
+}
+
+func TestPollerStartsPausedSkipsInitialAndPeriodicFetches(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fetcher := &fakeFetcher{}
+		p := NewPoller(fetcher, []string{"org"}, 2*time.Minute)
+		p.SetPaused(true)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+
+		go func() { done <- p.Run(ctx) }()
+
+		// No startup fetch and no periodic ticks while paused.
+		time.Sleep(5 * time.Minute)
+		synctest.Wait()
+
+		if calls := fetcher.calls.Load(); calls != 0 {
+			t.Fatalf("expected 0 fetches while paused, got %d", calls)
+		}
+
+		// Manual refresh still fetches once, then stays quiet.
+		p.Refresh()
+		res := <-p.Results()
+
+		if res.PRs[0].Number != 1 {
+			t.Fatalf("expected first manual fetch, got PR %d", res.PRs[0].Number)
+		}
+
+		time.Sleep(5 * time.Minute)
+		synctest.Wait()
+
+		if calls := fetcher.calls.Load(); calls != 1 {
+			t.Fatalf("expected no periodic fetch after manual refresh while paused, got %d", calls)
+		}
+
+		cancel()
+		<-done
+	})
+}
+
+func TestPollerPauseStopsActiveTimerAndResumeRestarts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fetcher := &fakeFetcher{}
+		p := NewPoller(fetcher, []string{"org"}, 2*time.Minute)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+
+		go func() { done <- p.Run(ctx) }()
+
+		// Drain initial fetch; active 2m timer is now armed.
+		res := <-p.Results()
+		if res.PRs[0].Number != 1 {
+			t.Fatalf("expected initial fetch 1, got %d", res.PRs[0].Number)
+		}
+
+		// Pausing prevents the armed periodic timer from fetching.
+		p.SetPaused(true)
+		time.Sleep(5 * time.Minute)
+		synctest.Wait()
+
+		if calls := fetcher.calls.Load(); calls != 1 {
+			t.Fatalf("expected paused poller to skip periodic ticks, got %d calls", calls)
+		}
+
+		// Rapid pause+resume or normal resume fetches immediately and restarts periodic ticks.
+		p.SetPaused(false)
+		res = <-p.Results()
+
+		if res.PRs[0].Number != 2 {
+			t.Fatalf("expected immediate fetch 2 on resume, got %d", res.PRs[0].Number)
+		}
+
+		// Periodic polling resumes after 2m.
+		time.Sleep(2*time.Minute + time.Second)
+
+		res = <-p.Results()
+
+		if res.PRs[0].Number != 3 {
+			t.Fatalf("expected periodic fetch 3 after resume, got %d", res.PRs[0].Number)
+		}
+
+		// Rapid pause then resume before Run handles a paused turn still fetches.
+		p.SetPaused(true)
+		p.SetPaused(false)
+		res = <-p.Results()
+
+		if res.PRs[0].Number != 4 {
+			t.Fatalf("expected immediate fetch 4 after rapid pause+resume, got %d", res.PRs[0].Number)
+		}
+
+		cancel()
+		<-done
+	})
 }

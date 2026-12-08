@@ -12,6 +12,7 @@ package engine
 
 import (
 	"context"
+	"log/slog"
 	"sort"
 	"time"
 
@@ -72,6 +73,10 @@ type State struct {
 	// See hidden.go.
 	Hidden map[string]bool
 
+	// Paused stops automatic background refreshes from GitHub, persisted in
+	// db.yaml.
+	Paused bool
+
 	// RerunInFlight guards against GitHub momentarily reporting "all checks
 	// passed" right after a re-run is triggered (issue #1). While a PR is in
 	// flight, a transient passed state is treated as still-running so automerge
@@ -117,6 +122,7 @@ func New(cfg config.Config, client Client) (*State, error) {
 		LastAutoRerun:    db.AutoRerunLast,
 		AutoRebase:       db.AutoRebase,
 		Hidden:           db.Hidden,
+		Paused:           db.Paused,
 		MergeFailed:      make(map[string]bool),
 		RerunFailed:      make(map[string]bool),
 		LastAutoCheck:    make(map[string]time.Time),
@@ -138,7 +144,39 @@ func (s *State) SaveDB() error {
 		AutoRerunLast:        s.LastAutoRerun,
 		AutoRebase:           s.AutoRebase,
 		Hidden:               s.Hidden,
+		Paused:               s.Paused,
 	})
+}
+
+// SetPaused updates whether background refreshes are paused, saving db.yaml
+// when the setting changes.
+func (s *State) SetPaused(paused bool) (changed bool, err error) {
+	if s.Paused == paused {
+		return false, nil
+	}
+
+	s.Paused = paused
+	if paused {
+		slog.Info("background refresh paused")
+	} else {
+		slog.Info("background refresh resumed")
+	}
+
+	if err := s.SaveDB(); err != nil {
+		slog.Error("failed to save db", "error", err)
+
+		return true, err
+	}
+
+	return true, nil
+}
+
+// TogglePaused flips whether background refreshes are paused and saves the
+// setting to db.yaml.
+func (s *State) TogglePaused() (bool, error) {
+	_, err := s.SetPaused(!s.Paused)
+
+	return s.Paused, err
 }
 
 // Apply takes one successful fetch: it applies the settling guards, notifies

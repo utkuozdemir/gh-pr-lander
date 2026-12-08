@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"sync/atomic"
 	"time"
 
 	"github.com/utkuozdemir/gh-pr-lander/internal/pr"
@@ -42,6 +43,7 @@ type Poller struct {
 	interval time.Duration
 	results  chan FetchResult
 	refresh  chan struct{}
+	paused   atomic.Bool
 }
 
 // NewPoller builds a poller. The caller owns the lifecycle via Run(ctx).
@@ -69,21 +71,36 @@ func (p *Poller) Refresh() {
 	}
 }
 
-// Run fetches once immediately, then on every interval tick and on every
-// refresh request, until ctx is cancelled. The interval is adaptive: while a
-// watched PR is in a transitional state (CI running, mergeability unknown) the
-// next tick is shortened so a CI pass or failure is picked up within seconds,
-// not minutes; when everything is idle it relaxes back to the configured
-// interval. GitHub has no push/websocket API a local tool could subscribe to,
-// so polling is the only option (see AGENTS.md), and this keeps it both
-// responsive and cheap. It is meant to be driven by a structured-concurrency
-// group (errgroup) and returns ctx.Err() so the group can observe cancellation.
+// SetPaused pauses or resumes periodic background polling. Manual Refresh
+// calls still fetch while paused, and resuming triggers an immediate fetch.
+func (p *Poller) SetPaused(paused bool) {
+	if p.paused.Swap(paused) && !paused {
+		p.Refresh()
+	}
+}
+
+// Run fetches once immediately (unless started paused), then on every interval
+// tick and on every refresh request, until ctx is cancelled. The interval is
+// adaptive: while a watched PR is in a transitional state (CI running,
+// mergeability unknown) the next tick is shortened so a CI pass or failure is
+// picked up within seconds, not minutes, and when everything is idle it relaxes
+// back to the configured interval. GitHub has no push/websocket API a local
+// tool could subscribe to, so polling is the only option (see AGENTS.md), and
+// this keeps it both responsive and cheap. It is meant to be driven by a
+// structured-concurrency group (errgroup) and returns ctx.Err() so the group can
+// observe cancellation.
 func (p *Poller) Run(ctx context.Context) error {
 	timer := time.NewTimer(p.interval)
 	defer timer.Stop()
 
+	var prs []pr.PR
+
+	fetch := !p.paused.Load()
+
 	for {
-		prs := p.fetchOnce(ctx)
+		if fetch {
+			prs = p.fetchOnce(ctx)
+		}
 
 		// Reset the interval timer after each fetch so the gap is measured
 		// from completion, not from the previous tick.
@@ -100,7 +117,9 @@ func (p *Poller) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-timer.C:
+			fetch = !p.paused.Load()
 		case <-p.refresh:
+			fetch = true
 		}
 	}
 }

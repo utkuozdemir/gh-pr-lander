@@ -116,3 +116,21 @@ func TestSaveLoadKeepsConditionsWithAutomergeOnOrOff(t *testing.T) {
 		t.Fatalf("unexpected delays: %v", db.AutoMergeDelays)
 	}
 }
+
+func TestSaveLoadPersistsPaused(t *testing.T) {
+	dir := t.TempDir()
+
+	db, err := Load(dir)
+	if err != nil || db.Paused {
+		t.Fatalf("expected paused to default to false on missing file, got %v, err %v", db.Paused, err)
+	}
+
+	if err := Save(dir, DB{Paused: true}); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	db, err = Load(dir)
+	if err != nil || !db.Paused {
+		t.Fatalf("expected paused=true after reload, got %v, err %v", db.Paused, err)
+	}
+}

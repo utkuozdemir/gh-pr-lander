@@ -19,6 +19,7 @@ import (
 	"github.com/utkuozdemir/gh-pr-lander/internal/github"
 	"github.com/utkuozdemir/gh-pr-lander/internal/hint"
 	"github.com/utkuozdemir/gh-pr-lander/internal/pr"
+	"github.com/utkuozdemir/gh-pr-lander/internal/store"
 )
 
 // fakeClient records the merges asked of it.
@@ -73,7 +74,7 @@ func testServer(t *testing.T, prs ...pr.PR) (*Server, *fakeClient) {
 		PollInterval:          2 * time.Minute,
 		AutoCooldown:          time.Hour,
 		MergedDisplayDuration: time.Hour,
-	}, client, func() {})
+	}, client, func() {}, func(bool) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -693,5 +694,122 @@ func TestPageScriptsParse(t *testing.T) {
 		if out, err := exec.CommandContext(t.Context(), node, "--check", file).CombinedOutput(); err != nil {
 			t.Fatalf("script %d of the page does not parse: %s", i+1, out)
 		}
+	}
+}
+
+func TestPauseTogglesPersistsAndResumesWithFetch(t *testing.T) {
+	s, _ := testServer(t, readyPR(1, "aaa"))
+
+	var calls []bool
+
+	s.setPaused = func(paused bool) {
+		calls = append(calls, paused)
+		if !paused {
+			s.works.Go(func() {
+				s.handleFetch(github.FetchResult{PRs: []pr.PR{readyPR(1, "aaa"), readyPR(2, "bbb")}})
+			})
+		}
+	}
+
+	// Pause: persists, calls setPaused(true), puts Paused to the left of Refresh, and marks meta.
+	_, body := post(t, s, "/pause", url.Values{"paused": {"true"}}, nil)
+	if len(calls) != 1 || !calls[0] {
+		t.Fatalf("expected setPaused(true), got %v", calls)
+	}
+
+	if !strings.Contains(body, "Background refresh paused") ||
+		!strings.Contains(body, `aria-pressed="true"`) ||
+		!strings.Contains(body, ">Paused</button>") ||
+		!strings.Contains(body, ">paused</span>") {
+		t.Fatalf("expected paused UI state, got %q", body)
+	}
+
+	if strings.Index(body, `hx-post="/pause"`) > strings.Index(body, `hx-post="/refresh"`) {
+		t.Fatalf("expected Pause button to the left of Refresh, got %q", body)
+	}
+
+	db, err := store.Load(s.state.Config.DataDir)
+	if err != nil || !db.Paused {
+		t.Fatalf("expected paused=true persisted in db.yaml, got %v, err %v", db.Paused, err)
+	}
+
+	// GET /prs includes an out-of-band pause button update so other open tabs stay in sync.
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/prs", nil)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+
+	if listBody := rec.Body.String(); !strings.Contains(listBody, `id="pause-wrap" hx-swap-oob="innerHTML"`) ||
+		!strings.Contains(listBody, `name="paused" value="false"`) {
+		t.Fatalf("expected GET /prs to sync pause button out-of-band, got %q", listBody)
+	}
+
+	// Stale tab posting paused=true again stays paused idempotently.
+	code, body := post(t, s, "/pause", url.Values{"paused": {"true"}}, nil)
+	if code != http.StatusOK || !strings.Contains(body, `aria-pressed="true"`) {
+		t.Fatalf("expected idempotent pause, got code=%d body=%q", code, body)
+	}
+
+	// Resume: calls setPaused(false), waits for the immediate fetch, and renders fresh PRs.
+	_, body = post(t, s, "/pause", url.Values{"paused": {"false"}}, nil)
+	if len(calls) != 3 || calls[2] {
+		t.Fatalf("expected setPaused(false), got %v", calls)
+	}
+
+	if !strings.Contains(body, "Background refresh resumed") ||
+		!strings.Contains(body, `aria-pressed="false"`) ||
+		!strings.Contains(body, ">Pause</button>") ||
+		!strings.Contains(body, "#2</b>") {
+		t.Fatalf("expected resumed UI with fresh PR #2, got %q", body)
+	}
+
+	// Stale tab posting paused=false when already resumed does not hang waiting for a fetch.
+	s.setPaused = func(bool) {}
+
+	code, body = post(t, s, "/pause", url.Values{"paused": {"false"}}, nil)
+	if code != http.StatusOK || !strings.Contains(body, `aria-pressed="false"`) {
+		t.Fatalf("expected idempotent resume, got code=%d body=%q", code, body)
+	}
+
+	if badCode, _ := post(t, s, "/pause", url.Values{"paused": {"bogus"}}, nil); badCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid paused value, got %d", badCode)
+	}
+}
+
+func TestServerStartsPausedAndShowsPausedEmptyState(t *testing.T) {
+	dir := t.TempDir()
+	if err := store.Save(dir, store.DB{Paused: true}); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	var calls []bool
+
+	s, err := New(config.Config{
+		DataDir:               dir,
+		PollInterval:          2 * time.Minute,
+		AutoCooldown:          time.Hour,
+		MergedDisplayDuration: time.Hour,
+	}, &fakeClient{}, func() {}, func(paused bool) {
+		calls = append(calls, paused)
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	t.Cleanup(func() {
+		close(s.stop)
+		s.works.Wait()
+	})
+
+	if len(calls) != 1 || !calls[0] {
+		t.Fatalf("expected New to apply persisted paused=true, got %v", calls)
+	}
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+
+	body := rec.Body.String()
+	if !strings.Contains(body, "Background refresh is paused. Press Refresh to fetch or Paused to resume.") {
+		t.Fatalf("expected paused empty state before first fetch, got %q", body)
 	}
 }

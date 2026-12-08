@@ -31,6 +31,7 @@ const annotateConcurrency = 6
 type Client struct {
 	token      string
 	httpClient *http.Client
+	usernameMu sync.Mutex
 	username   string // cached authenticated user login
 	notes      notesCache
 	reruns     rerunWatch
@@ -44,9 +45,28 @@ func New(token string) *Client {
 	}
 }
 
-// ResolveUsername fetches and caches the authenticated user's login. Call once
-// at startup to avoid races from concurrent reads.
+// ResolveUsername fetches and caches the authenticated user's login.
 func (c *Client) ResolveUsername(ctx context.Context) error {
+	c.usernameMu.Lock()
+	defer c.usernameMu.Unlock()
+
+	return c.resolveUsername(ctx)
+}
+
+// ensureUsername resolves the user login on the first API fetch so an instance
+// started paused makes no GitHub API calls on launch.
+func (c *Client) ensureUsername(ctx context.Context) error {
+	c.usernameMu.Lock()
+	defer c.usernameMu.Unlock()
+
+	if c.username != "" {
+		return nil
+	}
+
+	return c.resolveUsername(ctx)
+}
+
+func (c *Client) resolveUsername(ctx context.Context) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/user", nil)
 	if err != nil {
 		return err
@@ -80,6 +100,9 @@ func (c *Client) ResolveUsername(ctx context.Context) error {
 
 // Username returns the cached authenticated user login.
 func (c *Client) Username() string {
+	c.usernameMu.Lock()
+	defer c.usernameMu.Unlock()
+
 	return c.username
 }
 
@@ -130,6 +153,10 @@ func (c *Client) graphql(ctx context.Context, query string, variables map[string
 // that the user has authored or committed to. Orgs are queried in parallel; a
 // PR that appears under multiple orgs is de-duplicated by its repo#number key.
 func (c *Client) FetchPRs(ctx context.Context, orgs []string) ([]pr.PR, error) {
+	if err := c.ensureUsername(ctx); err != nil {
+		return nil, fmt.Errorf("could not resolve GitHub username: %w", err)
+	}
+
 	if len(orgs) == 0 {
 		orgs = []string{""} // one search with no org qualifier
 	}
@@ -189,8 +216,9 @@ func (c *Client) fetchPRsForOrg(ctx context.Context, org string) ([]pr.PR, error
 	}
 
 	var (
-		prs   []pr.PR
-		after any
+		prs      []pr.PR
+		after    any
+		username = c.Username()
 	)
 
 	for {
@@ -214,12 +242,12 @@ func (c *Client) fetchPRsForOrg(ctx context.Context, org string) ([]pr.PR, error
 		}
 
 		for _, node := range resp.Data.Search.Nodes {
-			if node.Repository.IsArchived || !touchedBy(node, c.username) {
+			if node.Repository.IsArchived || !touchedBy(node, username) {
 				continue
 			}
 
 			p := prFromNode(node)
-			if !strings.EqualFold(node.Author.Login, c.username) {
+			if !strings.EqualFold(node.Author.Login, username) {
 				p.TakenOverFrom = node.Author.Login
 			}
 

@@ -38,14 +38,11 @@ func runServer(args []string) error {
 		return err
 	}
 
-	client, err := newClient(token)
-	if err != nil {
-		return err
-	}
+	client := github.New(token)
 
 	poller := github.NewPoller(client, cfg.Orgs, cfg.PollInterval)
 
-	srv, err := server.New(cfg, client, poller.Refresh)
+	srv, err := server.New(cfg, client, poller.Refresh, poller.SetPaused)
 	if err != nil {
 		return fmt.Errorf("could not load %s: %w", cfg.DataDir, err)
 	}
@@ -63,8 +60,6 @@ func runServer(args []string) error {
 		"starting server",
 		"version",
 		cfg.Version,
-		"user",
-		client.Username(),
 		"orgs",
 		cfg.Orgs,
 		"listen",
